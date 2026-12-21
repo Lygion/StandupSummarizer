@@ -1,0 +1,34 @@
+[package]
+name = "standup-summary"
+version = "1.9.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+arboard = "3.7.0"
+chrono = { version = "0.4.46", features = ["serde"] }
+clap = { version = "4.6.10", features = ["derive"] }
+dialoguer = "0.12.1"
+dirs = "7.0.0"
+eframe = "0.38.1"
+egui_extras = { version = "0.38.1", features = ["datepicker"] }
+futures = "0.3.34"
+jiff = "1"
+open = "5.4.5"
+reqwest = { version = "0.13.5", features = ["json", "query"] }
+rpassword = "7.5.5"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.55.0", features = ["io-util", "macros", "process", "rt-multi-thread", "time"] }
+toml = "1.2.3"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[build-dependencies]
+embed-resource = "3.0.12"

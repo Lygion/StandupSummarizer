@@ -1,0 +1,67 @@
+name: Release
+# Publishes a release only when the owner approves a version.
+# Installed copies of Standup Summary pick the release up on their next start.
+#
+# Two ways to publish:
+#  * Actions tab -> "Release" -> "Run workflow" on main (the version comes
+#    from Cargo.toml), or
+#  * pushing a tag like v1.10.0.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    env:
+      STANDUP_UPDATE_REPO: ${{ github.repository }}
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+      - name: Windows cross-compiler and NSIS
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq mingw-w64 nsis
+      - name: Version from Cargo.toml (must match the tag and the installer)
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME != Cargo.toml v$v"; exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" != tag ] && [ "$GITHUB_REF_NAME" != main ]; then
+            echo "Run the release from main"; exit 1
+          fi
+          if ! grep -q "VERSION \"$v\"" installer/installer.nsi; then
+            echo "installer/installer.nsi VERSION != $v"; exit 1
+          fi
+          echo "TAG=v$v" >> "$GITHUB_ENV"
+      - name: Changelog section for this version (required)
+        run: |
+          v="${TAG#v}"
+          awk -v v="$v" '/^## /{ if (on) exit; split($2,a," "); on = (a[1]==v || $2==v); next } on' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then echo "CHANGELOG.md has no section for $v"; exit 1; fi
+          cat notes.md
+      - run: cargo test
+      - run: cargo build --release --target x86_64-pc-windows-gnu
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp target/x86_64-pc-windows-gnu/release/standup-summary.exe target/x86_64-pc-windows-gnu/release/standup-cli.exe dist/
+          (cd installer && makensis -V2 installer.nsi)
+          mv "dist/StandupSummary-Setup-${TAG#v}.exe" dist/StandupSummary-Setup.exe
+          cd dist
+          for f in standup-summary.exe standup-cli.exe StandupSummary-Setup.exe; do
+            sha256sum "$f" > "$f.sha256"
+          done
+          cp ../CHANGELOG.md .
+          ls -la
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" dist/* \
+            --title "Standup Summary ${TAG#v}" --notes-file notes.md
