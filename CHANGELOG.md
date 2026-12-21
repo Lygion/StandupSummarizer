@@ -1,0 +1,46 @@
+# Changelog
+
+Every release has a section here. The release workflow refuses to publish a
+version without one, and the app shows it before and after updating.
+
+## 1.9.1 - 2026-12-21
+
+### Changed
+- **Sign-in asks for your Kanban address**, so the app works with any Planka-style board. If you've signed in before, your saved address is kept.
+- **Boards come from your Kanban.** The Boards list shows every board you can see; switch off the ones you don't want and the choice is remembered.
+
+## 1.9.0 - 2026-12-21
+
+### New
+- **Automatic updates.** The app now checks GitHub for a newer version when it opens (and every hour while it's open). When there is one, **Update to vX** appears in the top bar. Click it to see what's new, then **Update and restart**. The download is checked against its SHA-256 before anything is replaced, and the command-line tool is updated too.
+- **What's new.** The first time a new version opens, it shows what changed.
+
+## 1.8.0 - 2026-12-21
+
+### Faster
+- **AI rewrite is about twice as fast.** The AI writes only one short sentence per ticket; the app adds the headings, tags and links itself, and takes the answer the moment the AI finishes.
+- **Tickets load in parallel**, so Generate is quicker.
+- **Faster ChatGPT** switch: asks OpenAI for its faster tier. Quicker, but uses up your plan's limits sooner.
+
+### Fixed
+- A ChatGPT speed setting that the installed Codex didn't support made every rewrite fall back to the slow way.
+
+## 1.7.0 - 2026-12-21
+
+### New
+- **Discord Nitro switch.** Messages can be up to 4000 characters with Nitro and 2000 without. Longer messages are split into parts with a Copy button each.
+
+## 1.6.0 - 2026-12-21
+
+### New
+- Finds the Claude and ChatGPT (Codex) apps by itself, including the copies that come with the desktop apps.
+
+## 1.5.0 - 2026-12-21
+
+### New
+- **Rewrite with AI** using Claude Code, ChatGPT (Codex) or Ollama that's already on your PC, with no API key and no extra charge. Or open ChatGPT or Claude in the browser with the prompt copied, optionally inside a project so the chats stay in one place.
+
+## 1.1.0 - 2026-12-21
+
+### New
+- Windows installer, a LINK after each ticket, and only tickets updated in the chosen days are shown.
