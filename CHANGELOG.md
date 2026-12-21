@@ -6,7 +6,7 @@ version without one, and the app shows it before and after updating.
 ## 1.9.0 - 2026-12-21
 
 ### New
-- **Automatic updates.** The app now checks GitHub for a newer version when it opens (and every few hours while it's open). When there is one, **Update to vX** appears in the top bar. Click it to see what's new, then **Update and restart**. The download is checked against its SHA-256 before anything is replaced, and the command-line tool is updated too.
+- **Automatic updates.** The app now checks GitHub for a newer version when it opens (and every hour while it's open). When there is one, **Update to vX** appears in the top bar. Click it to see what's new, then **Update and restart**. The download is checked against its SHA-256 before anything is replaced, and the command-line tool is updated too.
 - **What's new.** The first time a new version opens, it shows what changed.
 
 ## 1.8.0 - 2026-12-21

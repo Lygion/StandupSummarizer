@@ -123,7 +123,7 @@ update_repo = ""            # empty = Lygion/StandupSummarizer
 ## Updates and releases
 
 * The app asks GitHub for the latest **published** release when it opens (in the
-  background; it never delays startup) and every 6 hours while open. If it's newer,
+  background; it never delays startup) and every hour while open. If it's newer,
   the top bar shows **Update to vX**. Clicking it shows what changes, with
   *Update and restart* / *Later*. The new `standup-summary.exe` (and
   `standup-cli.exe`) is downloaded, checked against its SHA-256, swapped in and the

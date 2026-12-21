@@ -136,7 +136,7 @@ struct App {
 }
 
 /// How often to look for updates while the app stays open.
-const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 const WEEKDAYS: [Weekday; 7] = [
     Weekday::Mon,
