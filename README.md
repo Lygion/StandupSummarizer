@@ -4,10 +4,10 @@ Builds your Discord standup message from a Planka-style Kanban board:
 
 ```
 - What I accomplished:
-  - Fixed the login button on the settings page
-  - Added a loading screen to the main menu *(in review)*
+  - (Done) Fixed the login button on the settings page
+  - (In Review) Added a loading screen to the main menu
 - What I am working on:
-  - Reworking the inventory screen
+  - (In Progress) Reworking the inventory screen
 - Blockers (if any):
   - None
 ```
@@ -24,12 +24,12 @@ Only tickets **assigned to you** on the boards you switch on under **Boards** (e
 
 | Section | Tickets |
 |---|---|
-| What I accomplished | Moved into an *In Review* or *Done* column during the range you pick (and still there). Review ones get *(in review)*. |
+| What I accomplished | Moved into an *In Review* or *Done* column during the range you pick (and still there). |
 | What I am working on | In an *In Progress* column **and** updated during the range (moved, edited, commented, assigned, labelled). |
 | Blockers | In a *Blocked* column and updated during the range. `None` if there are none. |
 
-Every bullet ends with a clickable `LINK` to the ticket (`[LINK](<url>)`, the `<>` stops Discord adding a preview
-for each one). The app shows a character count, since a normal Discord message is limited to 2000 characters.
+Every bullet starts with the ticket's status as a clickable link to the ticket (`[(In Review)](<url>) text`; the `<>`
+stops Discord adding a preview for each one). The app shows a character count, since a normal Discord message is limited to 2000 characters.
 
 Creating a ticket doesn't count as an update, and neither does the set-up in its first 5 minutes (e.g. the bug
 reporter attaching a screenshot).
@@ -48,7 +48,7 @@ own **Copy part N** button. Command line: `--nitro`.
 
 The **Make it readable with AI** card rewrites each bullet using the ticket's title, description and comments, e.g.
 "Visible pop-in on the first level" + comment "Fixed by adding a loading screen" becomes "Fixed the visible
-pop-in on the first level by adding a loading screen". The *(in review)* tags and LINKs are kept. No API key is used.
+pop-in on the first level by adding a loading screen". The status links are kept. No API key is used.
 
 The app looks for, in order:
 
@@ -60,8 +60,8 @@ Pick one in the dropdown and press **✨ Rewrite with AI**. If none is installed
 **Open in Claude**: the prompt is copied and the website opens; press Ctrl+V and Enter, copy the answer, then press
 **Paste the AI's answer here**. **Copy prompt** just copies it. Command line: `standup-cli -r mon --ai` or `--prompt`.
 
-**Speed:** the one-click rewrite asks only for one short sentence per ticket (the app adds the headings, tags and
-LINKs itself) and returns the moment the AI finishes, so it usually takes about 8 to 10 seconds. The new sentences
+**Speed:** the one-click rewrite asks only for one short sentence per ticket (the app adds the headings and
+status links itself) and returns the moment the AI finishes, so it usually takes about 8 to 10 seconds. The new sentences
 also show in the ticket list, where you can edit them; **↺ Back to ticket titles** undoes it. With ChatGPT you can turn
 on **Faster ChatGPT**, which asks for OpenAI's faster tier; it's a bit quicker but uses up your plan's limits sooner.
 
@@ -74,7 +74,7 @@ Tip: write a short "fixed by…" comment on tickets so the summary can say how y
 
 ## Install
 
-Run `StandupSummary-Setup-1.9.1.exe`. It installs for your user only (no admin prompt) into
+Run `StandupSummary-Setup-1.9.2.exe`. It installs for your user only (no admin prompt) into
 `%LOCALAPPDATA%\Programs\Standup Summary`, adds a Start menu entry and, if you leave it ticked, a desktop shortcut.
 Uninstall from Windows Settings > Apps. Your login and settings in `%APPDATA%\standup-summary` are kept.
 

@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.9.2 - 2026-12-22
+
+### Changed
+- **The ticket's status is now the link, at the start of each bullet**, followed by the text: *(In Review)*, *(Done)*, *(In Progress)* or *(Blocked)*. This replaces the LINK at the end.
+
 ## 1.9.1 - 2026-12-21
 
 ### Changed

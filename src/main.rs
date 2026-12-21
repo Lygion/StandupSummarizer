@@ -1583,9 +1583,13 @@ fn discord_preview(ui: &mut Ui, message: &str) {
         let indent = line.len() - line.trim_start().len();
         let text = line.trim_start().trim_start_matches("- ");
         let header = indent == 0;
-        let (text, url) = match text.rsplit_once(" [LINK](<") {
-            Some((t, rest)) => (t, Some(rest.trim_end_matches(">)").to_string())),
-            None => (text, None),
+        // "[(In Review)](<url>) text": the status is the link, the text follows.
+        let (label, url, text) = match text.strip_prefix('[').and_then(|r| r.split_once("](<")) {
+            Some((label, rest)) => match rest.split_once(">)") {
+                Some((url, after)) => (Some(label.to_string()), Some(url.to_string()), after.trim_start()),
+                None => (None, None, text),
+            },
+            None => (None, None, text),
         };
         let mut job = egui::text::LayoutJob::default();
         for (i, part) in text.split('*').enumerate() {
@@ -1615,11 +1619,11 @@ fn discord_preview(ui: &mut Ui, message: &str) {
                 ui.set_max_width(ui.available_width());
                 if header {
                     ui.label(RichText::new(text).strong().color(Color32::WHITE));
-                } else if let Some(url) = &url {
+                } else if let (Some(url), Some(label)) = (&url, &label) {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
+                        ui.hyperlink_to(RichText::new(label).size(15.0).color(Color32::from_rgb(0x00, 0xa8, 0xfc)), url);
                         ui.add(egui::Label::new(job).wrap());
-                        ui.hyperlink_to(RichText::new("LINK").color(Color32::from_rgb(0x00, 0xa8, 0xfc)), url);
                     });
                 } else {
                     ui.add(egui::Label::new(job).wrap());

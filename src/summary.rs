@@ -131,32 +131,43 @@ pub fn heuristic_summary(item: &Item) -> String {
     body
 }
 
-pub fn status_suffix(stage: Stage) -> &'static str {
+/// The ticket's column, shown as the link at the start of each bullet: "(In Review)".
+pub fn status_label(stage: Stage) -> &'static str {
     match stage {
-        Stage::Review => " *(in review)*",
-        _ => "",
+        Stage::Review => "(In Review)",
+        Stage::Done => "(Done)",
+        Stage::InProgress => "(In Progress)",
+        Stage::Blocked => "(Blocked)",
+        Stage::Other => "(Link)",
+    }
+}
+
+/// One bullet: "[(In Review)](<url>) text". The <...> around the URL stops Discord from
+/// adding a preview embed for every ticket.
+pub fn bullet(it: &Item) -> String {
+    let text = it.summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    if it.url.is_empty() {
+        text
+    } else {
+        format!("[{}](<{}>) {}", status_label(it.stage), it.url, text)
     }
 }
 
 pub fn render(accomplished: &[Item], working: &[Item], blockers: &[Item]) -> String {
     let mut s = String::new();
-    let section = |s: &mut String, header: &str, items: &[Item], empty: &str, with_status: bool| {
+    let section = |s: &mut String, header: &str, items: &[Item], empty: &str| {
         s.push_str(&format!("- {header}\n"));
         let items: Vec<&Item> = items.iter().filter(|i| i.include).collect();
         if items.is_empty() {
             s.push_str(&format!("  - {empty}\n"));
         }
         for it in items {
-            let suffix = if with_status { status_suffix(it.stage) } else { "" };
-            let text = it.summary.split_whitespace().collect::<Vec<_>>().join(" ");
-            // <...> around the URL stops Discord from adding a preview embed for every ticket.
-            let link = if it.url.is_empty() { String::new() } else { format!(" [LINK](<{}>)", it.url) };
-            s.push_str(&format!("  - {}{}{}\n", text, suffix, link));
+            s.push_str(&format!("  - {}\n", bullet(it)));
         }
     };
-    section(&mut s, "What I accomplished:", accomplished, "Nothing moved to review/done in this range", true);
-    section(&mut s, "What I am working on:", working, "Nothing in progress was updated in this range", false);
-    section(&mut s, "Blockers (if any):", blockers, "None", false);
+    section(&mut s, "What I accomplished:", accomplished, "Nothing moved to review/done in this range");
+    section(&mut s, "What I am working on:", working, "Nothing in progress was updated in this range");
+    section(&mut s, "Blockers (if any):", blockers, "None");
     s.trim_end().to_string()
 }
 
@@ -196,7 +207,7 @@ Rules:\n\
 - Keep exactly the same structure, sections and order as the current message, one bullet per ticket.\n\
 - \"What I accomplished\" bullets are in the past tense (Fixed…, Added…, Reworked…). \"What I am working on\" bullets are \
 in the present continuous (Fixing…, Adding…). Leave \"Blockers\" as None if it says None.\n\
-- Keep the *(in review)* tags and the [LINK](<…>) at the end of each bullet exactly as they are.\n\
+- Keep the [(status)](<…>) link at the start of each bullet exactly as it is, followed by the sentence.\n\
 - Only use facts from the ticket details. If a ticket has no comment saying how it was fixed, just describe the \
 problem in plain words (e.g. \"Looked into the save button not responding\"). Don't invent fixes.\n\
 - Keep the names of levels, areas and features as written. Fix spelling and capitalisation.\n\
@@ -242,7 +253,7 @@ make the bullets shorter rather than dropping tickets.\n\
 }
 
 /// The fast prompt used by the one-click "Rewrite with AI": only one sentence per ticket comes
-/// back, numbered, and the app puts the headings, (in review) tags and links back itself.
+/// back, numbered, and the app puts the headings, (In Review) status links back itself.
 /// Shorter answer = much faster (the links alone were a third of the reply), and the AI can't
 /// break a link.
 pub fn sentences_prompt(items: &[(&'static str, &Item)], limit: usize) -> String {
@@ -250,7 +261,7 @@ pub fn sentences_prompt(items: &[(&'static str, &Item)], limit: usize) -> String
     let fixed: usize = 80
         + items
             .iter()
-            .map(|(_, it)| 6 + status_suffix(it.stage).len() + it.url.len() + 12)
+            .map(|(_, it)| 6 + status_label(it.stage).len() + it.url.len() + 8)
             .sum::<usize>();
     let per = (limit.saturating_sub(fixed) / items.len().max(1)).clamp(40, 160);
 
@@ -291,7 +302,12 @@ pub fn parse_sentences(reply: &str, n: usize) -> Vec<Option<String>> {
         let rest = t[digits.len()..].trim_start_matches(['.', ')', ':']).trim();
         // Strip anything the model added that the app adds itself.
         let rest = rest.split(" [LINK]").next().unwrap_or(rest);
-        let rest = rest.replace("*(in review)*", "").replace("(in review)", "");
+        // A copied "[(In Review)](<url>) " at the start.
+        let rest = match rest.strip_prefix("[(").and_then(|r| r.split_once(">) ")) {
+            Some((_, after)) => after,
+            None => rest,
+        };
+        let rest = rest.replace("*(in review)*", "").replace("(in review)", "").replace("(In Review)", "");
         let rest = rest.trim().trim_end_matches('.').trim().to_string();
         if num >= 1 && num <= n && !rest.is_empty() {
             out[num - 1] = Some(rest);
@@ -351,7 +367,7 @@ mod tests {
 
     #[test]
     fn sentences() {
-        let r = "1. Fixed the pop in.\n2) Adding gameplay *(in review)* [LINK](<x>)\nnoise\n7. out of range";
+        let r = "1. Fixed the pop in.\n2) [(In Review)](<x>) Adding gameplay\nnoise\n7. out of range";
         assert_eq!(
             parse_sentences(r, 3),
             vec![Some("Fixed the pop in".into()), Some("Adding gameplay".into()), None]

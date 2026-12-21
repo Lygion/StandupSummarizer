@@ -6,7 +6,7 @@ RequestExecutionLevel user
 !include "MUI2.nsh"
 
 !define APPNAME "Standup Summary"
-!define VERSION "1.9.1"
+!define VERSION "1.9.2"
 !define PUBLISHER "Lygion"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StandupSummary"
 !define BIN "..\target\x86_64-pc-windows-gnu\release"
