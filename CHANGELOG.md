@@ -7,6 +7,10 @@ version without one, and the app shows it before and after updating.
 
 ### Changed
 - **The app is now called Kanban Tools.** Standup Summary is its first tab. The window title, Start menu and desktop shortcuts and the name in Settings > Apps change to Kanban Tools after updating. Your settings and sign-in stay as they are.
+- **You sign in to Kanban Tools itself**, and every tab uses that sign-in. Sign out, in the top bar, signs out the whole app.
+
+### New
+- **Timesheet Tracker tab.** Pick dates (and, if you like, times of day) and boards, then **Show timesheet** to see your tickets that were updated in that range on a daily calendar: one column per day, hours down the side. Each block is a stretch of updates to a ticket (updates less than 30 minutes apart). Hover a block to see every update and who made it; click it to open the ticket.
 
 ## 1.9.3 - 2026-12-28
 

@@ -1,10 +1,10 @@
 //! Minimal client for the Planka (and Planka-based) Kanban REST API.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub struct Kanban {
@@ -55,6 +55,9 @@ pub struct Action {
     #[serde(rename = "type")]
     pub kind: String,
     pub created_at: DateTime<Utc>,
+    /// Who did it.
+    #[serde(default)]
+    pub user_id: Option<String>,
     #[serde(default)]
     pub data: Value,
 }
@@ -163,9 +166,7 @@ impl Kanban {
 
     pub async fn boards(&self) -> Result<Vec<Board>> {
         let v = self.get("/projects", &[]).await?;
-        Ok(serde_json::from_value(
-            v["included"]["boards"].clone(),
-        )?)
+        Ok(serde_json::from_value(v["included"]["boards"].clone())?)
     }
 
     pub async fn board(&self, board: &Board) -> Result<BoardData> {

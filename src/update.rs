@@ -13,7 +13,7 @@
 //! the same way when the release carries it. The `.old` files are deleted on the
 //! next start.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -93,7 +93,10 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 }
 
 fn file(r: &Release, asset: &str) -> Option<File> {
-    let a = r.assets.iter().find(|a| a.name.eq_ignore_ascii_case(asset))?;
+    let a = r
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case(asset))?;
     let sha_name = format!("{asset}.sha256");
     let sha256_url = r
         .assets
@@ -110,7 +113,11 @@ fn file(r: &Release, asset: &str) -> Option<File> {
     if sha256.is_none() && sha256_url.is_none() {
         return None;
     }
-    Some(File { url: a.browser_download_url.clone(), sha256, sha256_url })
+    Some(File {
+        url: a.browser_download_url.clone(),
+        sha256,
+        sha256_url,
+    })
 }
 
 /// Given the JSON of `releases/latest`, return the update to install, if the
@@ -124,7 +131,13 @@ pub fn pick_update(release_json: &str, current: &str) -> Option<Available> {
         version: r.tag_name.trim_start_matches(['v', 'V']).to_string(),
         app: file(&r, APP_ASSET)?,
         cli: file(&r, CLI_ASSET),
-        notes: r.body.clone().unwrap_or_default().chars().take(20_000).collect(),
+        notes: r
+            .body
+            .clone()
+            .unwrap_or_default()
+            .chars()
+            .take(20_000)
+            .collect(),
     })
 }
 
@@ -177,7 +190,11 @@ async fn fetch(url: &str) -> Result<Vec<u8>> {
     if let Some(path) = url.strip_prefix("file://") {
         return Ok(std::fs::read(path)?);
     }
-    let res = client()?.get(url).send().await.context("could not reach GitHub")?;
+    let res = client()?
+        .get(url)
+        .send()
+        .await
+        .context("could not reach GitHub")?;
     let res = res.error_for_status()?;
     Ok(res.bytes().await?.to_vec())
 }
@@ -203,7 +220,10 @@ pub async fn check(repo: &str) -> Result<Option<Available>> {
     // Show every version's notes between this one and the new one, from the
     // CHANGELOG.md attached to the release.
     if let Some(a) = found.as_mut() {
-        let url = format!("https://github.com/{repo}/releases/download/v{}/CHANGELOG.md", a.version);
+        let url = format!(
+            "https://github.com/{repo}/releases/download/v{}/CHANGELOG.md",
+            a.version
+        );
         if let Ok(md) = fetch(&url).await {
             let range = changelog_between(&String::from_utf8_lossy(&md), CURRENT, &a.version);
             if !range.is_empty() {
@@ -215,7 +235,10 @@ pub async fn check(repo: &str) -> Result<Option<Available>> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// Download and verify one file. Returns its bytes.
@@ -224,8 +247,11 @@ async fn download_verified(f: &File) -> Result<Vec<u8>> {
         Some(h) => h.clone(),
         None => {
             let url = f.sha256_url.as_deref().context("release has no checksum")?;
-            let text = fetch(url).await.context("could not download the checksum")?;
-            parse_sha256_file(&String::from_utf8_lossy(&text)).context("checksum file is not valid")?
+            let text = fetch(url)
+                .await
+                .context("could not download the checksum")?;
+            parse_sha256_file(&String::from_utf8_lossy(&text))
+                .context("checksum file is not valid")?
         }
     };
     let bytes = fetch(&f.url).await.context("download failed")?;
@@ -290,9 +316,11 @@ pub fn sync_installed_version(exe: &Path) {
     if !dir.join("Uninstall.exe").exists() {
         return;
     }
-    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
     let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StandupSummary";
-    if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(key, winreg::enums::KEY_SET_VALUE) {
+    if let Ok(k) =
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(key, winreg::enums::KEY_SET_VALUE)
+    {
         let _ = k.set_value("DisplayVersion", &CURRENT);
         let _ = k.set_value("DisplayName", &APP_NAME);
     }
@@ -307,12 +335,17 @@ pub const APP_NAME: &str = "Kanban Tools";
 #[cfg(windows)]
 fn rename_shortcuts() {
     const OLD_NAME: &str = "Standup Summary";
-    if let Some(programs) = dirs::data_dir().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs")) {
+    if let Some(programs) =
+        dirs::data_dir().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs"))
+    {
         let old_dir = programs.join(OLD_NAME);
         if old_dir.is_dir() {
             let new_dir = programs.join(APP_NAME);
             let _ = std::fs::create_dir_all(&new_dir);
-            let _ = std::fs::rename(old_dir.join(format!("{OLD_NAME}.lnk")), new_dir.join(format!("{APP_NAME}.lnk")));
+            let _ = std::fs::rename(
+                old_dir.join(format!("{OLD_NAME}.lnk")),
+                new_dir.join(format!("{APP_NAME}.lnk")),
+            );
             let _ = std::fs::rename(
                 old_dir.join(format!("Uninstall {OLD_NAME}.lnk")),
                 new_dir.join(format!("Uninstall {APP_NAME}.lnk")),
@@ -373,7 +406,10 @@ mod tests {
         assert!(a.app.sha256.is_none() && a.app.sha256_url.is_some());
         let none = r#"{"tag_name":"v9.0.0","assets":[{"name":"standup-summary.exe","browser_download_url":"https://x/s.exe"}]}"#;
         assert!(pick_update(none, "1.8.0").is_none());
-        assert_eq!(parse_sha256_file(&format!("{}  standup-summary.exe\n", "C".repeat(64))), Some("c".repeat(64)));
+        assert_eq!(
+            parse_sha256_file(&format!("{}  standup-summary.exe\n", "C".repeat(64))),
+            Some("c".repeat(64))
+        );
     }
 
     #[test]
@@ -382,7 +418,10 @@ mod tests {
         let r = changelog_between(md, "1.8.0", "1.10.0");
         assert!(r.starts_with("## 1.10.0") && r.contains("- nine") && !r.contains("eight"));
         assert_eq!(changelog_between(md, "?", "1.9.0"), "## 1.9.0 - x\n- nine");
-        assert!(!changelog_between(CHANGELOG, "0.0.1", CURRENT).is_empty(), "CHANGELOG.md needs a section for this version");
+        assert!(
+            !changelog_between(CHANGELOG, "0.0.1", CURRENT).is_empty(),
+            "CHANGELOG.md needs a section for this version"
+        );
     }
 
     fn setup(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
@@ -399,7 +438,11 @@ mod tests {
     fn avail(new: &Path, sha256: Option<String>, sha256_url: Option<String>) -> Available {
         Available {
             version: "9.9.9".into(),
-            app: File { url: format!("file://{}", new.display()), sha256, sha256_url },
+            app: File {
+                url: format!("file://{}", new.display()),
+                sha256,
+                sha256_url,
+            },
             cli: None,
             notes: String::new(),
         }
@@ -410,7 +453,10 @@ mod tests {
         let (exe, new, hash) = setup("ok");
         install(&avail(&new, Some(hash), None), &exe).await.unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new build");
-        assert_eq!(std::fs::read(exe.with_extension("exe.old")).unwrap(), b"old build");
+        assert_eq!(
+            std::fs::read(exe.with_extension("exe.old")).unwrap(),
+            b"old build"
+        );
         cleanup(&exe);
         assert!(!exe.with_extension("exe.old").exists());
     }
@@ -418,7 +464,9 @@ mod tests {
     #[tokio::test]
     async fn refuses_tampered_download() {
         let (exe, new, _) = setup("bad");
-        let err = install(&avail(&new, Some("0".repeat(64)), None), &exe).await.unwrap_err();
+        let err = install(&avail(&new, Some("0".repeat(64)), None), &exe)
+            .await
+            .unwrap_err();
         assert!(format!("{err:#}").contains("checksum"));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old build");
         assert!(!exe.with_extension("download").exists());
@@ -429,7 +477,12 @@ mod tests {
         let (exe, new, hash) = setup("file");
         let sha = new.with_extension("exe.sha256");
         std::fs::write(&sha, format!("{hash}  standup-summary.exe\n")).unwrap();
-        install(&avail(&new, None, Some(format!("file://{}", sha.display()))), &exe).await.unwrap();
+        install(
+            &avail(&new, None, Some(format!("file://{}", sha.display()))),
+            &exe,
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new build");
     }
 }

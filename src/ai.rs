@@ -4,8 +4,8 @@
 //!   3. Ollama, a free model running on this PC
 //! If none is installed, the app falls back to "Copy AI prompt".
 
-use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -43,9 +43,10 @@ impl Backend {
 pub async fn detect(claude_path: &str, codex_path: &str) -> (Vec<Backend>, Vec<String>) {
     let (claude_path, codex_path) = (claude_path.to_string(), codex_path.to_string());
     // Searching and test-running `--version` blocks, so do it off the async threads.
-    let (mut found, searched) = tokio::task::spawn_blocking(move || find_clis(&claude_path, &codex_path))
-        .await
-        .unwrap_or_default();
+    let (mut found, searched) =
+        tokio::task::spawn_blocking(move || find_clis(&claude_path, &codex_path))
+            .await
+            .unwrap_or_default();
     if let Ok(models) = ollama_models().await {
         found.extend(models.into_iter().map(Backend::Ollama));
     }
@@ -68,7 +69,9 @@ fn find_clis(claude_path: &str, codex_path: &str) -> (Vec<Backend>, Vec<String>)
         // Codex desktop app ships the CLI: %LOCALAPPDATA%\OpenAI\Codex\bin\codex*.exe
         let d = local.join("OpenAI").join("Codex").join("bin");
         searched.push(format!("{} (and sub-folders)", d.display()));
-        codex.extend(find_recursive(&d, 3, |n| n.starts_with("codex") && n.ends_with(".exe")));
+        codex.extend(find_recursive(&d, 3, |n| {
+            n.starts_with("codex") && n.ends_with(".exe")
+        }));
     }
     if let Some(p) = manual(claude_path).or_else(|| first_working(claude, "claude code")) {
         found.push(Backend::ClaudeCode(p));
@@ -140,7 +143,9 @@ fn search_dirs() -> Vec<PathBuf> {
 /// Files under `dir` (up to `depth` levels) whose lower-case name matches, newest first.
 fn find_recursive(dir: &Path, depth: usize, matches: impl Fn(&str) -> bool + Copy) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir) else { return out };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
     entries.reverse();
@@ -162,7 +167,11 @@ fn find_recursive(dir: &Path, depth: usize, matches: impl Fn(&str) -> bool + Cop
 
 /// Every `name.exe` / `name.cmd` in the folders, in search order.
 fn candidates(name: &str, dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let exts: &[&str] = if cfg!(windows) { &[".exe", ".cmd", ".bat"] } else { &[""] };
+    let exts: &[&str] = if cfg!(windows) {
+        &[".exe", ".cmd", ".bat"]
+    } else {
+        &[""]
+    };
     let mut out = Vec::new();
     for d in dirs {
         for ext in exts {
@@ -199,13 +208,18 @@ fn version_ok(program: &Path, expect: &str) -> bool {
     } else {
         std::process::Command::new(program)
     };
-    cmd.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let Ok(mut child) = cmd.spawn() else { return false };
+    let Ok(mut child) = cmd.spawn() else {
+        return false;
+    };
     // Give it 10 seconds; anything slower (or a GUI that never exits) is not what we want.
     let start = std::time::Instant::now();
     loop {
@@ -220,7 +234,9 @@ fn version_ok(program: &Path, expect: &str) -> bool {
             }
         }
     }
-    let Ok(out) = child.wait_with_output() else { return false };
+    let Ok(out) = child.wait_with_output() else {
+        return false;
+    };
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -233,17 +249,24 @@ fn version_ok(program: &Path, expect: &str) -> bool {
 
 #[cfg(windows)]
 fn registry_path() -> Vec<PathBuf> {
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     let mut out = Vec::new();
     let keys = [
         (HKEY_CURRENT_USER, "Environment"),
-        (HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+        ),
     ];
     for (root, sub) in keys {
         if let Ok(k) = RegKey::predef(root).open_subkey(sub) {
             if let Ok(v) = k.get_value::<String, _>("Path") {
-                out.extend(v.split(';').filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(expand_env(s.trim()))));
+                out.extend(
+                    v.split(';')
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| PathBuf::from(expand_env(s.trim()))),
+                );
             }
         }
     }
@@ -298,7 +321,11 @@ fn npm_prefix() -> Option<PathBuf> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let out = cmd
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
     let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !p.is_empty()).then(|| PathBuf::from(p))
 }
@@ -357,7 +384,9 @@ pub fn work_dir() -> PathBuf {
 }
 
 async fn run_with_stdin(mut cmd: Command, input: &str) -> Result<(String, String)> {
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = cmd.spawn().context("could not start the AI tool")?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(input.as_bytes()).await?;
@@ -369,7 +398,11 @@ async fn run_with_stdin(mut cmd: Command, input: &str) -> Result<(String, String
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     if !out.status.success() {
-        let detail = if stderr.trim().is_empty() { &stdout } else { &stderr };
+        let detail = if stderr.trim().is_empty() {
+            &stdout
+        } else {
+            &stderr
+        };
         bail!("{}", last_lines(detail, 6));
     }
     Ok((stdout, stderr))
@@ -396,8 +429,20 @@ pub async fn complete(backend: &Backend, prompt: &str, fast: bool) -> Result<Str
         Backend::ClaudeCode(path) => {
             // Fast settings: low effort, no tools, no MCP servers, skills or saved history.
             // Older Claude Code versions may not know some flags, so retry with the basics.
-            const BASE: &[&str] = &["-p", "--tools", "", "--no-session-persistence", "--output-format", "text"];
-            const FAST: &[&str] = &["--effort", "low", "--strict-mcp-config", "--disable-slash-commands"];
+            const BASE: &[&str] = &[
+                "-p",
+                "--tools",
+                "",
+                "--no-session-persistence",
+                "--output-format",
+                "text",
+            ];
+            const FAST: &[&str] = &[
+                "--effort",
+                "low",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+            ];
             let mut quick = command(path);
             quick.args(BASE).args(FAST);
             match run_with_stdin(quick, prompt).await {
@@ -434,11 +479,19 @@ pub async fn complete(backend: &Backend, prompt: &str, fast: bool) -> Result<Str
                 Ok(text) => text,
                 Err(first) => {
                     // Older/newer Codex that doesn't accept one of the options: plain run.
-                    let out_file = work_dir().join(format!("standup-codex-{}.txt", std::process::id()));
+                    let out_file =
+                        work_dir().join(format!("standup-codex-{}.txt", std::process::id()));
                     let mut cmd = command(path);
-                    cmd.args(["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-o"])
-                        .arg(&out_file)
-                        .arg("-");
+                    cmd.args([
+                        "exec",
+                        "--skip-git-repo-check",
+                        "--ephemeral",
+                        "-s",
+                        "read-only",
+                        "-o",
+                    ])
+                    .arg(&out_file)
+                    .arg("-");
                     let (stdout, _) = run_with_stdin(cmd, prompt).await.with_context(|| {
                         format!("Codex failed (is it signed in? open Codex once and sign in). First try: {first:#}")
                     })?;
@@ -475,7 +528,9 @@ async fn codex_json(path: &Path, args: &[&str], prompt: &str) -> Result<String> 
     use tokio::io::{AsyncBufReadExt, BufReader};
     let mut cmd = command(path);
     cmd.args(args).arg("--json").arg("-");
-    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = cmd.spawn().context("could not start Codex")?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(prompt.as_bytes()).await?;
@@ -489,7 +544,9 @@ async fn codex_json(path: &Path, args: &[&str], prompt: &str) -> Result<String> 
 
     let read = async {
         while let Some(line) = lines.next_line().await? {
-            let Ok(ev) = serde_json::from_str::<Value>(&line) else { continue };
+            let Ok(ev) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
             match ev["type"].as_str().unwrap_or("") {
                 "item.completed" => {
                     let item = &ev["item"];
@@ -502,7 +559,12 @@ async fn codex_json(path: &Path, args: &[&str], prompt: &str) -> Result<String> 
                 }
                 "turn.completed" => break,
                 "turn.failed" => {
-                    error = Some(ev["error"]["message"].as_str().unwrap_or("turn failed").to_string());
+                    error = Some(
+                        ev["error"]["message"]
+                            .as_str()
+                            .unwrap_or("turn failed")
+                            .to_string(),
+                    );
                     break;
                 }
                 "error" => {
@@ -527,7 +589,10 @@ async fn codex_json(path: &Path, args: &[&str], prompt: &str) -> Result<String> 
     }
     bail!(
         "{}",
-        error.unwrap_or_else(|| last_lines(&err_text, 6)).trim().to_string()
+        error
+            .unwrap_or_else(|| last_lines(&err_text, 6))
+            .trim()
+            .to_string()
     )
 }
 
@@ -558,12 +623,18 @@ mod tests {
     #[test]
     fn env_expansion() {
         unsafe { std::env::set_var("STANDUP_TEST_X", "C:\\x") };
-        assert_eq!(expand_env("%STANDUP_TEST_X%\\bin;%NOPE_NOT_SET%"), "C:\\x\\bin;%NOPE_NOT_SET%");
+        assert_eq!(
+            expand_env("%STANDUP_TEST_X%\\bin;%NOPE_NOT_SET%"),
+            "C:\\x\\bin;%NOPE_NOT_SET%"
+        );
     }
 
     #[test]
     fn code_block() {
-        assert_eq!(extract_message("Here:\n```\n- a\n  - b\n```\nDone"), "- a\n  - b");
+        assert_eq!(
+            extract_message("Here:\n```\n- a\n  - b\n```\nDone"),
+            "- a\n  - b"
+        );
         assert_eq!(extract_message("```markdown\n- a\n```"), "- a");
         assert_eq!(extract_message("<think>hmm ```x```</think>\n- a"), "- a");
         assert_eq!(extract_message("- a"), "- a");
@@ -589,9 +660,14 @@ mod detect_tests {
         write(&bad.join("codex"), "echo something else");
         write(&good.join("codex-x86_64.exe"), "echo codex-cli 0.179.0");
         let mut c = candidates("codex", &[bad.clone()]);
-        c.extend(find_recursive(&root.join("Codex/bin"), 3, |n| n.starts_with("codex") && n.ends_with(".exe")));
+        c.extend(find_recursive(&root.join("Codex/bin"), 3, |n| {
+            n.starts_with("codex") && n.ends_with(".exe")
+        }));
         assert_eq!(c.len(), 2);
-        assert_eq!(first_working(c, "codex"), Some(good.join("codex-x86_64.exe")));
+        assert_eq!(
+            first_working(c, "codex"),
+            Some(good.join("codex-x86_64.exe"))
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }

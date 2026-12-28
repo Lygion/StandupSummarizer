@@ -1,6 +1,14 @@
 # Kanban Tools
 
-A desktop app of small tools for your Kanban board. The first one, **Standup Summary**, is a tab in the top bar.
+A desktop app of small tools for your Kanban board, one per tab in the top bar: **Standup Summary** and
+**Timesheet Tracker**. You sign in once and every tab uses that sign-in.
+
+## Timesheet Tracker
+
+Pick a date range (optionally limited to times of day) and the boards to read, then press **Show timesheet**. Your
+tickets that were updated in that range appear on a daily calendar: one column per day, hours down the side. Each
+block is a stretch of updates to one ticket (updates less than 30 minutes apart). Hover a block to see each update,
+its time and whether someone else made it; click it to open the ticket.
 
 ## Standup Summary
 

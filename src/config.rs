@@ -49,8 +49,10 @@ pub struct Config {
     pub update_repo: String,
     /// The version that ran last time, to show "What's new" once after an update.
     pub last_version: String,
-    /// Whether the Standup Summary tab was open when the app was last closed.
-    pub standup_tab_open: bool,
+    /// Which tab was open when the app was last closed: "standup", "timesheet" or "" (none).
+    pub tab: String,
+    /// Boards the Timesheet Tracker reads (empty = the same as Standup Summary).
+    pub timesheet_boards: Vec<String>,
 }
 
 impl Default for Config {
@@ -69,7 +71,8 @@ impl Default for Config {
             check_for_updates: true,
             update_repo: String::new(),
             last_version: String::new(),
-            standup_tab_open: true,
+            tab: "standup".into(),
+            timesheet_boards: Vec::new(),
         }
     }
 }

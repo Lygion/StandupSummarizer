@@ -2,8 +2,8 @@
 
 use crate::kanban::{Action, BoardData, Card, Kanban};
 use crate::range::Range;
-use crate::summary::{heuristic_summary, stage_of, Item, Stage};
-use anyhow::{bail, Result};
+use crate::summary::{Item, Stage, heuristic_summary, stage_of};
+use anyhow::{Result, bail};
 use chrono::{DateTime, Local, Utc};
 use serde_json::Value;
 
@@ -25,9 +25,24 @@ impl Report {
     /// Included tickets in message order, with their section, for the one-click AI rewrite.
     pub fn included(&self) -> Vec<(&'static str, &Item)> {
         let mut v: Vec<(&'static str, &Item)> = Vec::new();
-        v.extend(self.accomplished.iter().filter(|i| i.include).map(|i| ("accomplished", i)));
-        v.extend(self.working.iter().filter(|i| i.include).map(|i| ("working on", i)));
-        v.extend(self.blockers.iter().filter(|i| i.include).map(|i| ("blocked", i)));
+        v.extend(
+            self.accomplished
+                .iter()
+                .filter(|i| i.include)
+                .map(|i| ("accomplished", i)),
+        );
+        v.extend(
+            self.working
+                .iter()
+                .filter(|i| i.include)
+                .map(|i| ("working on", i)),
+        );
+        v.extend(
+            self.blockers
+                .iter()
+                .filter(|i| i.include)
+                .map(|i| ("blocked", i)),
+        );
         v
     }
 
@@ -39,7 +54,11 @@ impl Report {
     /// Put the AI's sentences into the tickets, in the same order as `included()`.
     /// Returns the previous texts so the change can be undone.
     pub fn apply_sentences(&mut self, reply: &str) -> Vec<(String, String)> {
-        let ids: Vec<String> = self.included().iter().map(|(_, i)| i.card_id.clone()).collect();
+        let ids: Vec<String> = self
+            .included()
+            .iter()
+            .map(|(_, i)| i.card_id.clone())
+            .collect();
         let sentences = crate::summary::parse_sentences(reply, ids.len());
         let mut undo = Vec::new();
         for (id, sentence) in ids.iter().zip(sentences) {
@@ -51,7 +70,10 @@ impl Report {
                 .chain(self.blockers.iter_mut())
             {
                 if &it.card_id == id {
-                    undo.push((id.clone(), std::mem::replace(&mut it.summary, sentence.clone())));
+                    undo.push((
+                        id.clone(),
+                        std::mem::replace(&mut it.summary, sentence.clone()),
+                    ));
                 }
             }
         }
@@ -104,7 +126,11 @@ pub async fn build(kb: &Kanban, range: &Range, opts: &Options) -> Result<Report>
             Some(b) => boards.push(b.clone()),
             None => report.log.push(format!(
                 "No board named {name:?} (found: {})",
-                all_boards.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ")
+                all_boards
+                    .iter()
+                    .map(|b| b.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )),
         }
     }
@@ -130,7 +156,8 @@ pub async fn build(kb: &Kanban, range: &Range, opts: &Options) -> Result<Report>
                 .flatten()
                 .max()
                 .unwrap();
-            stage_of(data.list_name(&card.list_id)) != Stage::Other && last_change >= range.start_utc()
+            stage_of(data.list_name(&card.list_id)) != Stage::Other
+                && last_change >= range.start_utc()
         });
         // Whole history of each card (the range checks below filter by time, and the comments,
         // often "fixed by…", are wanted in full for the AI). Up to 8 cards are fetched at once.
@@ -162,7 +189,10 @@ pub async fn build(kb: &Kanban, range: &Range, opts: &Options) -> Result<Report>
                     if let Some(when) = finished_in_range(&actions, card, &data, range) {
                         report.log.push(format!(
                             "[{}] moved to {} {}: {}",
-                            b.name, item.list, fmt_local(when), card.name
+                            b.name,
+                            item.list,
+                            fmt_local(when),
+                            card.name
                         ));
                         item.when = Some(when);
                         accomplished.push((when, item));
@@ -172,7 +202,10 @@ pub async fn build(kb: &Kanban, range: &Range, opts: &Options) -> Result<Report>
                     if let Some(when) = touched_in_range(&actions, card, range) {
                         report.log.push(format!(
                             "[{}] {} — last activity {}: {}",
-                            b.name, item.list, fmt_local(when), card.name
+                            b.name,
+                            item.list,
+                            fmt_local(when),
+                            card.name
                         ));
                         item.when = Some(when);
                         if stage == Stage::InProgress {

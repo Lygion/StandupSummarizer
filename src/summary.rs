@@ -66,8 +66,12 @@ pub fn human_text(description: &str) -> String {
         if in_code {
             continue;
         }
-        if t == "---" || t.starts_with("- **") || t.starts_with("**") || t.starts_with("_Report")
-            || t.starts_with("Discord:") || t.starts_with("http")
+        if t == "---"
+            || t.starts_with("- **")
+            || t.starts_with("**")
+            || t.starts_with("_Report")
+            || t.starts_with("Discord:")
+            || t.starts_with("http")
         {
             // Metadata section of bug-reporter tickets begins here.
             if t.starts_with("- **") || t == "---" {
@@ -165,8 +169,18 @@ pub fn render(accomplished: &[Item], working: &[Item], blockers: &[Item]) -> Str
             s.push_str(&format!("  - {}\n", bullet(it)));
         }
     };
-    section(&mut s, "What I accomplished:", accomplished, "Nothing moved to review/done in this range");
-    section(&mut s, "What I am working on:", working, "Nothing in progress was updated in this range");
+    section(
+        &mut s,
+        "What I accomplished:",
+        accomplished,
+        "Nothing moved to review/done in this range",
+    );
+    section(
+        &mut s,
+        "What I am working on:",
+        working,
+        "Nothing in progress was updated in this range",
+    );
     section(&mut s, "Blockers (if any):", blockers, "None");
     s.trim_end().to_string()
 }
@@ -178,7 +192,10 @@ fn clean_mentions(s: &str) -> String {
     while let Some(i) = rest.find("[@") {
         out.push_str(&rest[..i]);
         let after = &rest[i + 1..];
-        match after.find("](#mention-").and_then(|j| after[j..].find(')').map(|k| (j, j + k))) {
+        match after
+            .find("](#mention-")
+            .and_then(|j| after[j..].find(')').map(|k| (j, j + k)))
+        {
             Some((j, end)) => {
                 out.push_str(&after[..j]);
                 rest = &after[end + 1..];
@@ -195,7 +212,12 @@ fn clean_mentions(s: &str) -> String {
 
 /// Build a prompt for Claude/ChatGPT: the current Discord message plus each ticket's title,
 /// description and comments, asking for human-friendly bullets in the same format.
-pub fn ai_prompt(accomplished: &[Item], working: &[Item], blockers: &[Item], limit: usize) -> String {
+pub fn ai_prompt(
+    accomplished: &[Item],
+    working: &[Item],
+    blockers: &[Item],
+    limit: usize,
+) -> String {
     let mut p = String::new();
     p.push_str(
         "Rewrite my daily standup for Discord. Below is the current message, followed by the details of every \
@@ -240,7 +262,10 @@ make the bullets shorter rather than dropping tickets.\n\
             if !comments.is_empty() {
                 p.push_str("   Comments:\n");
                 for c in comments.iter().rev().take(10).rev() {
-                    let c = clean_mentions(c).split_whitespace().collect::<Vec<_>>().join(" ");
+                    let c = clean_mentions(c)
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     p.push_str(&format!("   - {}\n", truncate(&c, 400)));
                 }
             }
@@ -285,7 +310,10 @@ Reply with exactly {} lines in the form \"<number>. <sentence>\" and nothing els
             p.push_str(&format!("   Description: {}\n", truncate(&desc, 400)));
         }
         for c in it.comments.iter().take(6).rev() {
-            let c = clean_mentions(c).split_whitespace().collect::<Vec<_>>().join(" ");
+            let c = clean_mentions(c)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ");
             p.push_str(&format!("   Comment: {}\n", truncate(&c, 300)));
         }
     }
@@ -298,7 +326,9 @@ pub fn parse_sentences(reply: &str, n: usize) -> Vec<Option<String>> {
     for line in reply.lines() {
         let t = line.trim().trim_start_matches(['-', '*', ' ']);
         let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let Ok(num) = digits.parse::<usize>() else { continue };
+        let Ok(num) = digits.parse::<usize>() else {
+            continue;
+        };
         let rest = t[digits.len()..].trim_start_matches(['.', ')', ':']).trim();
         // Strip anything the model added that the app adds itself.
         let rest = rest.split(" [LINK]").next().unwrap_or(rest);
@@ -307,7 +337,10 @@ pub fn parse_sentences(reply: &str, n: usize) -> Vec<Option<String>> {
             Some((_, after)) => after,
             None => rest,
         };
-        let rest = rest.replace("*(in review)*", "").replace("(in review)", "").replace("(In Review)", "");
+        let rest = rest
+            .replace("*(in review)*", "")
+            .replace("(in review)", "")
+            .replace("(In Review)", "");
         let rest = rest.trim().trim_end_matches('.').trim().to_string();
         if num >= 1 && num <= n && !rest.is_empty() {
             out[num - 1] = Some(rest);
@@ -362,15 +395,23 @@ mod tests {
 
     #[test]
     fn mentions() {
-        assert_eq!(clean_mentions("[@Ben](#mention-160) Can you"), "@Ben Can you");
+        assert_eq!(
+            clean_mentions("[@Ben](#mention-160) Can you"),
+            "@Ben Can you"
+        );
     }
 
     #[test]
     fn sentences() {
-        let r = "1. Fixed the pop in.\n2) [(In Review)](<x>) Adding gameplay\nnoise\n7. out of range";
+        let r =
+            "1. Fixed the pop in.\n2) [(In Review)](<x>) Adding gameplay\nnoise\n7. out of range";
         assert_eq!(
             parse_sentences(r, 3),
-            vec![Some("Fixed the pop in".into()), Some("Adding gameplay".into()), None]
+            vec![
+                Some("Fixed the pop in".into()),
+                Some("Adding gameplay".into()),
+                None
+            ]
         );
     }
 
@@ -398,7 +439,10 @@ mod tests {
     #[test]
     fn bug_report_text() {
         let d = "after pressing the switch, nothing happened?\n\n- **Type:** Error / Bug Report\n- **Map:** 01_Start\n\n**Location**\n```BugItGo 1 2 3```";
-        assert_eq!(human_text(d), "after pressing the switch, nothing happened?");
+        assert_eq!(
+            human_text(d),
+            "after pressing the switch, nothing happened?"
+        );
     }
 
     #[test]

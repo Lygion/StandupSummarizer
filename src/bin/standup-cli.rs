@@ -1,9 +1,9 @@
 //! Command-line version: `standup-cli -r mon-wed`. The window app is `standup-summary`.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::{Duration, Local, NaiveDate, NaiveTime, Weekday};
 use clap::Parser;
-use dialoguer::{theme::ColorfulTheme, Confirm, Input, MultiSelect, Password, Select};
+use dialoguer::{Confirm, Input, MultiSelect, Password, Select, theme::ColorfulTheme};
 use standup_summary::kanban::Kanban;
 use standup_summary::range::{self, Range};
 use standup_summary::{ai, config, report};
@@ -83,7 +83,11 @@ async fn run() -> Result<()> {
         return Ok(());
     }
 
-    let from_time = args.from_time.as_deref().map(range::parse_time).transpose()?;
+    let from_time = args
+        .from_time
+        .as_deref()
+        .map(range::parse_time)
+        .transpose()?;
     let to_time = args.to_time.as_deref().map(range::parse_time).transpose()?;
     let range = match &args.range {
         Some(spec) => range::parse_range(spec, from_time, to_time)?,
@@ -96,21 +100,34 @@ async fn run() -> Result<()> {
         None => cfg.boards.clone(),
     };
     eprintln!("Range: {}", range.describe());
-    let mut rep = report::build(&kb, &range, &report::Options { boards: board_names }).await?;
+    let mut rep = report::build(
+        &kb,
+        &range,
+        &report::Options {
+            boards: board_names,
+        },
+    )
+    .await?;
     if args.verbose {
         for l in &rep.log {
             eprintln!("  {l}");
         }
     }
     let limit = standup_summary::summary::char_limit(args.nitro || cfg.nitro);
-    let mut message = if args.prompt { rep.ai_prompt(limit) } else { rep.render() };
+    let mut message = if args.prompt {
+        rep.ai_prompt(limit)
+    } else {
+        rep.render()
+    };
     if args.ai {
         let (found, _) = ai::detect(&cfg.claude_path, &cfg.codex_path).await;
         let backend = found
             .iter()
             .find(|b| b.id() == cfg.ai_backend)
             .or(found.first())
-            .context("no AI found: install Claude Code, the Codex CLI or Ollama (or use --prompt)")?;
+            .context(
+                "no AI found: install Claude Code, the Codex CLI or Ollama (or use --prompt)",
+            )?;
         eprintln!("Rewriting with {}…", backend.label());
         let started = std::time::Instant::now();
         let reply = ai::complete(backend, &rep.sentences_prompt(limit), cfg.ai_fast).await?;
@@ -123,7 +140,10 @@ async fn run() -> Result<()> {
     if !args.prompt {
         let parts = standup_summary::summary::split_message(&message, limit);
         if parts.len() > 1 {
-            eprintln!("(Over {limit} characters, so it's split into {} messages.)", parts.len());
+            eprintln!(
+                "(Over {limit} characters, so it's split into {} messages.)",
+                parts.len()
+            );
             message = parts
                 .iter()
                 .enumerate()
@@ -156,7 +176,10 @@ async fn pick_boards(kb: &Kanban, cfg: &mut config::Config) -> Result<Vec<String
             .items(&names)
             .defaults(&vec![true; names.len()])
             .interact()?;
-        picked.into_iter().map(|i| names[i].clone()).collect::<Vec<_>>()
+        picked
+            .into_iter()
+            .map(|i| names[i].clone())
+            .collect::<Vec<_>>()
     } else {
         names
     };
@@ -187,7 +210,10 @@ async fn connect(cfg: &mut config::Config) -> Result<Kanban> {
         return Ok(kb);
     }
 
-    let username = match std::env::var("KANBAN_USERNAME").ok().or(cfg.username.clone()) {
+    let username = match std::env::var("KANBAN_USERNAME")
+        .ok()
+        .or(cfg.username.clone())
+    {
         Some(u) => u,
         None if interactive => Input::<String>::with_theme(&ColorfulTheme::default())
             .with_prompt("Kanban username")
@@ -230,53 +256,58 @@ fn pick_range_interactively(
         .default(2)
         .interact()?;
 
-    let (first, last, mut ft, mut tt): (NaiveDate, NaiveDate, Option<NaiveTime>, Option<NaiveTime>) =
-        match choice {
-            0 => (today, today, from_time, to_time),
-            1 => {
-                let d = today - Duration::days(1);
-                (d, d, from_time, to_time)
-            }
-            2 => {
-                let days = [
-                    Weekday::Mon,
-                    Weekday::Tue,
-                    Weekday::Wed,
-                    Weekday::Thu,
-                    Weekday::Fri,
-                    Weekday::Sat,
-                    Weekday::Sun,
-                ];
-                let labels: Vec<String> = days
-                    .iter()
-                    .map(|d| {
-                        let date = range::last_occurrence(today, *d);
-                        format!("{} {}", d, date.format("%d %b"))
-                    })
-                    .collect();
-                let picked = loop {
-                    let p = MultiSelect::with_theme(&theme)
+    let (first, last, mut ft, mut tt): (
+        NaiveDate,
+        NaiveDate,
+        Option<NaiveTime>,
+        Option<NaiveTime>,
+    ) = match choice {
+        0 => (today, today, from_time, to_time),
+        1 => {
+            let d = today - Duration::days(1);
+            (d, d, from_time, to_time)
+        }
+        2 => {
+            let days = [
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+                Weekday::Sat,
+                Weekday::Sun,
+            ];
+            let labels: Vec<String> = days
+                .iter()
+                .map(|d| {
+                    let date = range::last_occurrence(today, *d);
+                    format!("{} {}", d, date.format("%d %b"))
+                })
+                .collect();
+            let picked = loop {
+                let p = MultiSelect::with_theme(&theme)
                         .with_prompt("Select the days (space to tick, enter to confirm). The range runs from the first to the last ticked day")
                         .items(&labels)
                         .interact()?;
-                    if !p.is_empty() {
-                        break p;
-                    }
-                    eprintln!("Tick at least one day.");
-                };
-                let a = days[*picked.first().unwrap()];
-                let b = days[*picked.last().unwrap()];
-                // Use the most recent run of those weekdays that ends today or earlier.
-                let (f, l) = range::weekday_span(today, a, b);
-                (f, l, from_time, to_time)
-            }
-            3 => (range::monday_of(today), today, from_time, to_time),
-            4 => {
-                let m = range::monday_of(today) - Duration::days(7);
-                (m, m + Duration::days(6), from_time, to_time)
-            }
-            _ => {
-                let read_point = |prompt: &str, default: String| -> Result<(NaiveDate, Option<NaiveTime>)> {
+                if !p.is_empty() {
+                    break p;
+                }
+                eprintln!("Tick at least one day.");
+            };
+            let a = days[*picked.first().unwrap()];
+            let b = days[*picked.last().unwrap()];
+            // Use the most recent run of those weekdays that ends today or earlier.
+            let (f, l) = range::weekday_span(today, a, b);
+            (f, l, from_time, to_time)
+        }
+        3 => (range::monday_of(today), today, from_time, to_time),
+        4 => {
+            let m = range::monday_of(today) - Duration::days(7);
+            (m, m + Duration::days(6), from_time, to_time)
+        }
+        _ => {
+            let read_point =
+                |prompt: &str, default: String| -> Result<(NaiveDate, Option<NaiveTime>)> {
                     let s: String = Input::with_theme(&theme)
                         .with_prompt(prompt)
                         .default(default)
@@ -285,17 +316,17 @@ fn pick_range_interactively(
                     let t = r.start.time();
                     Ok((r.start.date_naive(), (t != range::DAY_START).then_some(t)))
                 };
-                let (f, t1) = read_point(
-                    "Start (YYYY-MM-DD [HH:MM], or a weekday)",
-                    today.format("%Y-%m-%d").to_string(),
-                )?;
-                let (l, t2) = read_point(
-                    "End (YYYY-MM-DD [HH:MM], or a weekday)",
-                    today.format("%Y-%m-%d").to_string(),
-                )?;
-                (f, l, t1.or(from_time), t2.or(to_time))
-            }
-        };
+            let (f, t1) = read_point(
+                "Start (YYYY-MM-DD [HH:MM], or a weekday)",
+                today.format("%Y-%m-%d").to_string(),
+            )?;
+            let (l, t2) = read_point(
+                "End (YYYY-MM-DD [HH:MM], or a weekday)",
+                today.format("%Y-%m-%d").to_string(),
+            )?;
+            (f, l, t1.or(from_time), t2.or(to_time))
+        }
+    };
 
     if ft.is_none() && tt.is_none() && choice != 5 {
         let limit = Confirm::with_theme(&theme)
@@ -307,12 +338,20 @@ fn pick_range_interactively(
                 let s: String = Input::with_theme(&theme)
                     .with_prompt(p)
                     .default(d.to_string())
-                    .validate_with(|s: &String| range::parse_time(s).map(|_| ()).map_err(|e| e.to_string()))
+                    .validate_with(|s: &String| {
+                        range::parse_time(s).map(|_| ()).map_err(|e| e.to_string())
+                    })
                     .interact_text()?;
                 range::parse_time(&s)
             };
-            ft = Some(ask(&format!("Start time on {}", first.format("%a %d %b")), "09:00")?);
-            tt = Some(ask(&format!("End time on {}", last.format("%a %d %b")), "18:00")?);
+            ft = Some(ask(
+                &format!("Start time on {}", first.format("%a %d %b")),
+                "09:00",
+            )?);
+            tt = Some(ask(
+                &format!("End time on {}", last.format("%a %d %b")),
+                "18:00",
+            )?);
         }
     }
     range::from_days(first, last, ft, tt).context("invalid range")

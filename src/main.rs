@@ -11,10 +11,11 @@ use standup_summary::config::Config;
 use standup_summary::kanban::Kanban;
 use standup_summary::report::{self, Report};
 use standup_summary::summary::{Item, Stage};
+use standup_summary::timesheet::{self, Timesheet};
 use standup_summary::update::{self, Available};
 use standup_summary::{ai, config, range, summary};
-use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 // Palette
 const BG: Color32 = Color32::from_rgb(0x16, 0x18, 0x1d);
@@ -53,12 +54,16 @@ enum Msg {
     Connected(Result<Option<(Arc<Kanban>, String)>, String>),
     LoggedIn(Result<(Arc<Kanban>, String), String>),
     Report(Result<Report, String>),
+    Timesheet(Result<Timesheet, String>),
     /// Names of every board the user can see.
     Boards(Result<Vec<String>, String>),
     AiDetected(Vec<ai::Backend>, Vec<String>),
     AiResult(Result<String, String>),
     /// Result of an update check (`manual` = the user asked).
-    UpdateChecked { result: Result<Option<Available>, String>, manual: bool },
+    UpdateChecked {
+        result: Result<Option<Available>, String>,
+        manual: bool,
+    },
     UpdateInstalled(Result<(), String>),
 }
 
@@ -118,6 +123,17 @@ struct App {
     ai_started: Option<std::time::Instant>,
     ai_took: Option<f32>,
     part_copied: Option<(usize, f64)>,
+
+    // timesheet tab
+    ts_from: NaiveDate,
+    ts_to: NaiveDate,
+    ts_use_times: bool,
+    ts_from_time: (u32, u32),
+    ts_to_time: (u32, u32),
+    ts_boards: Vec<(String, bool)>,
+    ts: Option<Timesheet>,
+    ts_busy: bool,
+    ts_error: Option<String>,
 
     // result
     report: Option<Report>,
@@ -198,6 +214,15 @@ impl App {
             from_time: (9, 0),
             to_time: (18, 0),
             report: None,
+            ts_from: range::monday_of(today),
+            ts_to: today,
+            ts_use_times: false,
+            ts_from_time: (8, 0),
+            ts_to_time: (18, 0),
+            ts_boards: Vec::new(),
+            ts: None,
+            ts_busy: false,
+            ts_error: None,
             error: None,
             show_log: false,
             copied_at: None,
@@ -218,7 +243,11 @@ impl App {
         // First start of a new version: show what changed since the last one.
         if app.cfg.last_version != update::CURRENT {
             if update::is_newer(update::CURRENT, &app.cfg.last_version) {
-                let notes = update::changelog_between(update::CHANGELOG, &app.cfg.last_version, update::CURRENT);
+                let notes = update::changelog_between(
+                    update::CHANGELOG,
+                    &app.cfg.last_version,
+                    update::CURRENT,
+                );
                 if !notes.is_empty() {
                     app.whats_new = Some(notes);
                 }
@@ -280,7 +309,12 @@ impl App {
     }
 
     fn save_boards(&mut self) {
-        self.cfg.boards = self.boards.iter().filter(|(_, on)| *on).map(|(n, _)| n.clone()).collect();
+        self.cfg.boards = self
+            .boards
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(n, _)| n.clone())
+            .collect();
         let _ = self.cfg.save();
     }
 
@@ -343,9 +377,7 @@ impl App {
         self.ai_undo = None;
         self.ai_error = None;
         self.ai_note = None;
-        let opts = report::Options {
-            boards,
-        };
+        let opts = report::Options { boards };
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
@@ -355,6 +387,169 @@ impl App {
             let _ = tx.send(Msg::Report(res));
             ctx.request_repaint();
         });
+    }
+
+    fn ts_range(&self) -> Result<range::Range, String> {
+        let (ft, tt) = if self.ts_use_times {
+            (
+                NaiveTime::from_hms_opt(self.ts_from_time.0, self.ts_from_time.1, 0),
+                NaiveTime::from_hms_opt(self.ts_to_time.0, self.ts_to_time.1, 0),
+            )
+        } else {
+            (None, None)
+        };
+        range::from_days(self.ts_from, self.ts_to, ft, tt).map_err(|e| format!("{e:#}"))
+    }
+
+    fn start_timesheet(&mut self, ctx: &egui::Context) {
+        let Some(kb) = self.kb.clone() else { return };
+        if self.ts_boards.is_empty() {
+            return; // the board list hasn't arrived yet; it starts this when it does
+        }
+        let range = match self.ts_range() {
+            Ok(r) => r,
+            Err(e) => return self.ts_error = Some(e),
+        };
+        let boards: Vec<String> = self
+            .ts_boards
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(b, _)| b.clone())
+            .collect();
+        if boards.is_empty() {
+            self.ts_error = Some("Pick at least one board.".into());
+            return;
+        }
+        self.ts_busy = true;
+        self.ts_error = None;
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        self.rt.spawn(async move {
+            let res = timesheet::build(&kb, &range, &boards)
+                .await
+                .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(Msg::Timesheet(res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn timesheet_screen(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::left("ts_sidebar")
+            .resizable(false)
+            .exact_size(320.0)
+            .frame(Frame::new().fill(PANEL).inner_margin(Margin::same(18)))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_max_width(ui.available_width());
+                    section_title(ui, "Dates");
+                    let today = Local::now().date_naive();
+                    let monday = range::monday_of(today);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                        let month_start = today.with_day(1).unwrap_or(today);
+                        for (name, from, to) in [
+                            ("Today", today, today),
+                            ("This week", monday, today),
+                            ("Last week", monday - Duration::days(7), monday - Duration::days(1)),
+                            ("This month", month_start, today),
+                        ] {
+                            if chip(ui, name, self.ts_from == from && self.ts_to == to).clicked() {
+                                (self.ts_from, self.ts_to) = (from, to);
+                            }
+                        }
+                    });
+                    ui.add_space(14.0);
+                    egui::Grid::new("ts_dates").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+                        ui.label(RichText::new("From").color(MUTED));
+                        ui.horizontal(|ui| {
+                            date_button(ui, "ts_from", &mut self.ts_from);
+                            if self.ts_use_times {
+                                time_input(ui, "ts_ft", &mut self.ts_from_time);
+                            }
+                        });
+                        ui.end_row();
+                        ui.label(RichText::new("To").color(MUTED));
+                        ui.horizontal(|ui| {
+                            date_button(ui, "ts_to", &mut self.ts_to);
+                            if self.ts_use_times {
+                                time_input(ui, "ts_tt", &mut self.ts_to_time);
+                            }
+                        });
+                        ui.end_row();
+                    });
+                    ui.add_space(6.0);
+                    toggle_row(ui, &mut self.ts_use_times, "Limit to times of day");
+                    match self.ts_range() {
+                        Ok(r) => {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(r.describe()).small().color(MUTED));
+                        }
+                        Err(e) => {
+                            ui.label(RichText::new(e).small().color(RED));
+                        }
+                    }
+
+                    ui.add_space(22.0);
+                    section_title(ui, "Boards");
+                    if self.ts_boards.is_empty() {
+                        ui.label(RichText::new("Loading boards…").small().color(MUTED));
+                    }
+                    let mut changed = false;
+                    for (name, on) in &mut self.ts_boards {
+                        let before = *on;
+                        toggle_row(ui, on, name);
+                        changed |= *on != before;
+                    }
+                    if changed {
+                        self.cfg.timesheet_boards =
+                            self.ts_boards.iter().filter(|(_, on)| *on).map(|(n, _)| n.clone()).collect();
+                        let _ = self.cfg.save();
+                    }
+
+                    ui.add_space(22.0);
+                    let label = if self.ts_busy { "Loading…" } else { "Show timesheet" };
+                    if primary_button(ui, label, !self.ts_busy && self.kb.is_some(), f32::INFINITY).clicked() {
+                        self.start_timesheet(&ctx);
+                    }
+                    if let Some(e) = &self.ts_error {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(e).color(RED));
+                    }
+                    if let Some(t) = &self.ts {
+                        ui.add_space(14.0);
+                        let tickets: std::collections::HashSet<&str> = t.entries.iter().map(|e| e.card_id.as_str()).collect();
+                        let updates: usize = t.entries.iter().map(|e| e.events.len()).sum();
+                        ui.label(
+                            RichText::new(format!("{} tickets, {updates} updates over {} days", tickets.len(), t.days.len()))
+                                .small()
+                                .color(MUTED),
+                        );
+                        ui.label(
+                            RichText::new("Each block is a stretch of updates to a ticket (updates under 30 minutes apart). Hover for details, click to open the ticket.")
+                                .small()
+                                .color(MUTED),
+                        );
+                    }
+                });
+            });
+        egui::CentralPanel::default()
+            .frame(Frame::new().fill(BG).inner_margin(Margin::same(12)))
+            .show(ui, |ui| match &self.ts {
+                Some(t) => calendar(ui, t),
+                None => {
+                    ui.centered_and_justified(|ui| {
+                        if self.ts_busy {
+                            ui.spinner();
+                        } else {
+                            ui.label(
+                                RichText::new("Pick dates and boards, then Show timesheet.")
+                                    .color(MUTED),
+                            );
+                        }
+                    });
+                }
+            });
     }
 
     fn detect_ai(&mut self, ctx: &egui::Context) {
@@ -370,8 +565,12 @@ impl App {
     }
 
     fn start_rewrite(&mut self, ctx: &egui::Context) {
-        let (Some(report), Some(backends)) = (&self.report, &self.ai_backends) else { return };
-        let Some(backend) = backends.get(self.ai_choice).cloned() else { return };
+        let (Some(report), Some(backends)) = (&self.report, &self.ai_backends) else {
+            return;
+        };
+        let Some(backend) = backends.get(self.ai_choice).cloned() else {
+            return;
+        };
         // Ask only for one short sentence per ticket; the app adds headings and links itself.
         // That's far less for the AI to write, so the answer comes back much sooner.
         let prompt = report.sentences_prompt(summary::char_limit(self.cfg.nitro));
@@ -383,7 +582,9 @@ impl App {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let res = ai::complete(&backend, &prompt, fast).await.map_err(|e| format!("{e:#}"));
+            let res = ai::complete(&backend, &prompt, fast)
+                .await
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::AiResult(res));
             ctx.request_repaint();
         });
@@ -405,15 +606,23 @@ impl App {
                 .filter(|u| u.as_str().len() <= 7000)
                 .map(|u| u.to_string())
         };
-        let base = if project.starts_with("https://") { project } else { base };
+        let base = if project.starts_with("https://") {
+            project
+        } else {
+            base
+        };
         let prefilled = url.is_some();
         let target = url.unwrap_or_else(|| base.to_string());
         match open::that_detached(&target) {
             Ok(()) => {
                 self.ai_note = Some(if prefilled {
-                    format!("Opened {name} with the prompt filled in (also copied). Press Enter there, then copy its answer.")
+                    format!(
+                        "Opened {name} with the prompt filled in (also copied). Press Enter there, then copy its answer."
+                    )
                 } else {
-                    format!("Opened {name} and copied the prompt. Start a chat, press Ctrl+V and Enter, then copy its answer.")
+                    format!(
+                        "Opened {name} and copied the prompt. Start a chat, press Ctrl+V and Enter, then copy its answer."
+                    )
                 })
             }
             Err(e) => self.ai_error = Some(format!("Could not open the browser: {e}")),
@@ -422,7 +631,11 @@ impl App {
 
     fn update_repo(&self) -> String {
         let r = self.cfg.update_repo.trim();
-        if r.is_empty() { update::DEFAULT_REPO.to_string() } else { r.to_string() }
+        if r.is_empty() {
+            update::DEFAULT_REPO.to_string()
+        } else {
+            r.to_string()
+        }
     }
 
     fn check_updates(&mut self, ctx: &egui::Context, manual: bool) {
@@ -442,13 +655,17 @@ impl App {
     }
 
     fn install_update(&mut self, ctx: &egui::Context) {
-        let (Some(a), Some(exe)) = (self.update.clone(), self.exe.clone()) else { return };
+        let (Some(a), Some(exe)) = (self.update.clone(), self.exe.clone()) else {
+            return;
+        };
         self.update_busy = true;
         self.update_error = None;
         let tx = self.tx.clone();
         let ctx = ctx.clone();
         self.rt.spawn(async move {
-            let res = update::install(&a, &exe).await.map_err(|e| format!("{e:#}"));
+            let res = update::install(&a, &exe)
+                .await
+                .map_err(|e| format!("{e:#}"));
             let _ = tx.send(Msg::UpdateInstalled(res));
             ctx.request_repaint();
         });
@@ -468,9 +685,15 @@ impl App {
                             self.update = Some(a);
                         }
                         Ok(None) if manual => {
-                            self.update_note = Some((format!("You have the latest version ({}).", update::CURRENT), now))
+                            self.update_note = Some((
+                                format!("You have the latest version ({}).", update::CURRENT),
+                                now,
+                            ))
                         }
-                        Err(e) if manual => self.update_note = Some((format!("Couldn't check for updates: {e}"), now)),
+                        Err(e) if manual => {
+                            self.update_note =
+                                Some((format!("Couldn't check for updates: {e}"), now))
+                        }
                         _ => {}
                     }
                 }
@@ -483,8 +706,9 @@ impl App {
                                 match std::process::Command::new(exe).spawn() {
                                     Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                                     Err(e) => {
-                                        self.update_error =
-                                            Some(format!("Updated, but couldn't restart ({e}). Close and reopen the app."))
+                                        self.update_error = Some(format!(
+                                            "Updated, but couldn't restart ({e}). Close and reopen the app."
+                                        ))
                                     }
                                 }
                             }
@@ -512,7 +736,8 @@ impl App {
                                 }
                                 let undo = rep.apply_sentences(&reply);
                                 if undo.is_empty() {
-                                    self.ai_error = Some("The AI's answer couldn't be read. Try again.".into());
+                                    self.ai_error =
+                                        Some("The AI's answer couldn't be read. Try again.".into());
                                 } else {
                                     self.rewritten = None;
                                     self.ai_undo = Some(undo);
@@ -555,7 +780,10 @@ impl App {
                     self.boards = names
                         .into_iter()
                         .map(|n| {
-                            let on = saved.is_empty() || saved.iter().any(|s| s.trim().eq_ignore_ascii_case(n.trim()));
+                            let on = saved.is_empty()
+                                || saved
+                                    .iter()
+                                    .any(|s| s.trim().eq_ignore_ascii_case(n.trim()));
                             (n, on)
                         })
                         .collect();
@@ -563,11 +791,38 @@ impl App {
                         self.save_boards();
                     }
                     self.busy = false;
+                    let ts_saved = if self.cfg.timesheet_boards.is_empty() {
+                        self.cfg.boards.clone()
+                    } else {
+                        self.cfg.timesheet_boards.clone()
+                    };
+                    self.ts_boards = self
+                        .boards
+                        .iter()
+                        .map(|(n, _)| {
+                            (
+                                n.clone(),
+                                ts_saved
+                                    .iter()
+                                    .any(|s| s.trim().eq_ignore_ascii_case(n.trim())),
+                            )
+                        })
+                        .collect();
+                    if self.cfg.tab == "timesheet" {
+                        self.start_timesheet(ctx);
+                    }
                     self.start_report(ctx);
                 }
                 Msg::Boards(Err(e)) => {
                     self.busy = false;
                     self.error = Some(format!("Couldn't load the boards: {e}"));
+                }
+                Msg::Timesheet(res) => {
+                    self.ts_busy = false;
+                    match res {
+                        Ok(t) => self.ts = Some(t),
+                        Err(e) => self.ts_error = Some(e),
+                    }
                 }
                 Msg::Report(res) => {
                     self.busy = false;
@@ -625,7 +880,12 @@ impl App {
                         ui.set_width(360.0);
                         ui.vertical_centered(|ui| {
                             ui.label(RichText::new("📋").size(36.0));
-                            ui.label(RichText::new("Kanban Tools").size(24.0).strong().color(TEXT));
+                            ui.label(
+                                RichText::new("Kanban Tools")
+                                    .size(24.0)
+                                    .strong()
+                                    .color(TEXT),
+                            );
                             ui.label(RichText::new("Sign in to your Kanban board").color(MUTED));
                         });
                         ui.add_space(16.0);
@@ -651,14 +911,21 @@ impl App {
                                 .desired_width(f32::INFINITY)
                                 .margin(Margin::symmetric(10, 8)),
                         );
-                        let enter = pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let enter =
+                            pw.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         ui.add_space(14.0);
                         let ready = !self.busy
                             && !self.base_url.trim().is_empty()
                             && !self.username.trim().is_empty()
                             && !self.password.is_empty();
-                        let label = if self.busy { "Signing in…" } else { "Sign in" };
-                        if primary_button(ui, label, ready, f32::INFINITY).clicked() || (enter && ready) {
+                        let label = if self.busy {
+                            "Signing in…"
+                        } else {
+                            "Sign in"
+                        };
+                        if primary_button(ui, label, ready, f32::INFINITY).clicked()
+                            || (enter && ready)
+                        {
                             self.start_login(ui.ctx());
                         }
                         if let Some(e) = &self.login_error {
@@ -667,9 +934,11 @@ impl App {
                         }
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new("Only a login token is saved on this PC, never your password.")
-                                .small()
-                                .color(MUTED),
+                            RichText::new(
+                                "Only a login token is saved on this PC, never your password.",
+                            )
+                            .small()
+                            .color(MUTED),
                         );
                     });
                 });
@@ -682,136 +951,145 @@ impl App {
             .exact_size(320.0)
             .frame(Frame::new().fill(PANEL).inner_margin(Margin::same(18)))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width());
-                    section_title(ui, "Date range");
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
-                        for (p, name) in [
-                            (Preset::Today, "Today"),
-                            (Preset::Yesterday, "Yesterday"),
-                            (Preset::ThisWeek, "This week"),
-                            (Preset::LastWeek, "Last week"),
-                            (Preset::Custom, "Custom"),
-                        ] {
-                            if chip(ui, name, self.preset == p).clicked() {
-                                self.set_preset(p);
-                            }
-                        }
-                    });
-
-                    ui.add_space(14.0);
-                    field_label(ui, "Or pick days (first to last ticked)");
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing = Vec2::new(3.0, 4.0);
-                        ui.spacing_mut().button_padding = Vec2::new(4.0, 4.0);
-                        for (i, wd) in WEEKDAYS.iter().enumerate() {
-                            let label = &wd.to_string()[..2];
-                            let on = self.preset == Preset::Days && self.days[i];
-                            if day_chip(ui, label, on).clicked() {
-                                if self.preset != Preset::Days {
-                                    self.days = [false; 7];
-                                }
-                                let picked: Vec<usize> = (0..7).filter(|j| self.days[*j]).collect();
-                                // Clicking an end of the span shrinks it, anything else extends it.
-                                if self.days[i] && (picked.first() == Some(&i) || picked.last() == Some(&i)) {
-                                    self.days[i] = false;
-                                } else if self.days[i] {
-                                    // inside the span: make it a single day
-                                    self.days = [false; 7];
-                                    self.days[i] = true;
-                                } else {
-                                    self.days[i] = true;
-                                }
-                                self.preset = Preset::Days;
-                                if self.days.iter().any(|d| *d) {
-                                    self.apply_days();
-                                } else {
-                                    self.set_preset(Preset::Today);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        section_title(ui, "Date range");
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                            for (p, name) in [
+                                (Preset::Today, "Today"),
+                                (Preset::Yesterday, "Yesterday"),
+                                (Preset::ThisWeek, "This week"),
+                                (Preset::LastWeek, "Last week"),
+                                (Preset::Custom, "Custom"),
+                            ] {
+                                if chip(ui, name, self.preset == p).clicked() {
+                                    self.set_preset(p);
                                 }
                             }
-                        }
-                    });
-
-                    ui.add_space(14.0);
-                    let mut changed = false;
-                    egui::Grid::new("dates")
-                        .num_columns(2)
-                        .spacing([10.0, 8.0])
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("From").color(MUTED));
-                            ui.horizontal(|ui| {
-                                changed |= date_button(ui, "from", &mut self.from_date);
-                                if self.use_times {
-                                    time_input(ui, "ft", &mut self.from_time);
-                                }
-                            });
-                            ui.end_row();
-                            ui.label(RichText::new("To").color(MUTED));
-                            ui.horizontal(|ui| {
-                                changed |= date_button(ui, "to", &mut self.to_date);
-                                if self.use_times {
-                                    time_input(ui, "tt", &mut self.to_time);
-                                }
-                            });
-                            ui.end_row();
                         });
-                    if changed {
-                        self.preset = Preset::Custom;
-                    }
-                    ui.add_space(6.0);
-                    toggle_row(ui, &mut self.use_times, "Limit to times of day");
 
-                    if let Ok(r) = self.current_range() {
+                        ui.add_space(14.0);
+                        field_label(ui, "Or pick days (first to last ticked)");
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(3.0, 4.0);
+                            ui.spacing_mut().button_padding = Vec2::new(4.0, 4.0);
+                            for (i, wd) in WEEKDAYS.iter().enumerate() {
+                                let label = &wd.to_string()[..2];
+                                let on = self.preset == Preset::Days && self.days[i];
+                                if day_chip(ui, label, on).clicked() {
+                                    if self.preset != Preset::Days {
+                                        self.days = [false; 7];
+                                    }
+                                    let picked: Vec<usize> =
+                                        (0..7).filter(|j| self.days[*j]).collect();
+                                    // Clicking an end of the span shrinks it, anything else extends it.
+                                    if self.days[i]
+                                        && (picked.first() == Some(&i) || picked.last() == Some(&i))
+                                    {
+                                        self.days[i] = false;
+                                    } else if self.days[i] {
+                                        // inside the span: make it a single day
+                                        self.days = [false; 7];
+                                        self.days[i] = true;
+                                    } else {
+                                        self.days[i] = true;
+                                    }
+                                    self.preset = Preset::Days;
+                                    if self.days.iter().any(|d| *d) {
+                                        self.apply_days();
+                                    } else {
+                                        self.set_preset(Preset::Today);
+                                    }
+                                }
+                            }
+                        });
+
+                        ui.add_space(14.0);
+                        let mut changed = false;
+                        egui::Grid::new("dates")
+                            .num_columns(2)
+                            .spacing([10.0, 8.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("From").color(MUTED));
+                                ui.horizontal(|ui| {
+                                    changed |= date_button(ui, "from", &mut self.from_date);
+                                    if self.use_times {
+                                        time_input(ui, "ft", &mut self.from_time);
+                                    }
+                                });
+                                ui.end_row();
+                                ui.label(RichText::new("To").color(MUTED));
+                                ui.horizontal(|ui| {
+                                    changed |= date_button(ui, "to", &mut self.to_date);
+                                    if self.use_times {
+                                        time_input(ui, "tt", &mut self.to_time);
+                                    }
+                                });
+                                ui.end_row();
+                            });
+                        if changed {
+                            self.preset = Preset::Custom;
+                        }
                         ui.add_space(6.0);
-                        ui.label(RichText::new(r.describe()).small().color(MUTED));
-                    }
+                        toggle_row(ui, &mut self.use_times, "Limit to times of day");
 
-                    ui.add_space(22.0);
-                    section_title(ui, "Boards");
-                    if self.boards.is_empty() {
-                        ui.label(RichText::new("Loading boards…").small().color(MUTED));
-                    }
-                    let mut changed = false;
-                    for (name, on) in &mut self.boards {
-                        let before = *on;
-                        toggle_row(ui, on, name);
-                        changed |= *on != before;
-                    }
-                    if changed {
-                        self.save_boards();
-                    }
+                        if let Ok(r) = self.current_range() {
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(r.describe()).small().color(MUTED));
+                        }
 
-                    ui.add_space(22.0);
-                    section_title(ui, "Discord");
-                    let before = self.cfg.nitro;
-                    toggle_row(ui, &mut self.cfg.nitro, "I have Discord Nitro");
-                    if self.cfg.nitro != before {
-                        let _ = self.cfg.save();
-                    }
-                    ui.label(
-                        RichText::new(format!(
-                            "Messages can be up to {} characters.",
-                            summary::char_limit(self.cfg.nitro)
-                        ))
-                        .small()
-                        .color(MUTED),
-                    );
+                        ui.add_space(22.0);
+                        section_title(ui, "Boards");
+                        if self.boards.is_empty() {
+                            ui.label(RichText::new("Loading boards…").small().color(MUTED));
+                        }
+                        let mut changed = false;
+                        for (name, on) in &mut self.boards {
+                            let before = *on;
+                            toggle_row(ui, on, name);
+                            changed |= *on != before;
+                        }
+                        if changed {
+                            self.save_boards();
+                        }
 
-                    ui.add_space(24.0);
-                    let label = if self.busy { "Loading tickets…" } else { "Generate standup" };
-                    if primary_button(ui, label, !self.busy, f32::INFINITY).clicked() {
-                        self.start_report(ui.ctx());
-                    }
-                    if self.busy {
-                        ui.add_space(8.0);
-                        ui.vertical_centered(|ui| ui.spinner());
-                    }
-                    if let Some(e) = &self.error {
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(e).color(RED));
-                    }
-                });
+                        ui.add_space(22.0);
+                        section_title(ui, "Discord");
+                        let before = self.cfg.nitro;
+                        toggle_row(ui, &mut self.cfg.nitro, "I have Discord Nitro");
+                        if self.cfg.nitro != before {
+                            let _ = self.cfg.save();
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "Messages can be up to {} characters.",
+                                summary::char_limit(self.cfg.nitro)
+                            ))
+                            .small()
+                            .color(MUTED),
+                        );
+
+                        ui.add_space(24.0);
+                        let label = if self.busy {
+                            "Loading tickets…"
+                        } else {
+                            "Generate standup"
+                        };
+                        if primary_button(ui, label, !self.busy, f32::INFINITY).clicked() {
+                            self.start_report(ui.ctx());
+                        }
+                        if self.busy {
+                            ui.add_space(8.0);
+                            ui.vertical_centered(|ui| ui.spinner());
+                        }
+                        if let Some(e) = &self.error {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(e).color(RED));
+                        }
+                    });
             });
     }
 
@@ -825,26 +1103,59 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    // Tabs: each tool opens in the space below. Click an open tab to close it.
-                    if tab_button(ui, "📋  Standup Summary", self.cfg.standup_tab_open).clicked() {
-                        self.cfg.standup_tab_open = !self.cfg.standup_tab_open;
-                        let _ = self.cfg.save();
+                    ui.label(
+                        RichText::new(update::APP_NAME)
+                            .size(18.0)
+                            .strong()
+                            .color(TEXT),
+                    );
+                    ui.add_space(10.0);
+                    let signed_in = matches!(self.screen, Screen::Main);
+                    // Tabs: each tool opens in the space below and uses the app's sign-in.
+                    // Click an open tab to close it.
+                    for (id, label) in [
+                        ("standup", "📋  Standup Summary"),
+                        ("timesheet", "🗓  Timesheet Tracker"),
+                    ]
+                    .into_iter()
+                    .filter(|_| signed_in)
+                    {
+                        let open = self.cfg.tab == id;
+                        if tab_button(ui, label, open).clicked() {
+                            self.cfg.tab = if open { String::new() } else { id.to_string() };
+                            let _ = self.cfg.save();
+                            if self.cfg.tab == "timesheet" && self.ts.is_none() && !self.ts_busy {
+                                let ctx = ui.ctx().clone();
+                                self.start_timesheet(&ctx);
+                            }
+                        }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui
-                            .add(egui::Button::new(RichText::new("Sign out").color(MUTED)).frame(false))
-                            .clicked()
-                        {
-                            let _ = config::clear_token();
-                            self.kb = None;
-                            self.report = None;
-                            self.screen = Screen::Login;
+                        if signed_in {
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Sign out").color(MUTED))
+                                        .frame(false),
+                                )
+                                .clicked()
+                            {
+                                self.sign_out();
+                            }
+                            ui.label(
+                                RichText::new(format!("Signed in as {}", self.user)).color(MUTED),
+                            );
+                            ui.add_space(10.0);
                         }
-                        ui.label(RichText::new(format!("Signed in as {}", self.user)).color(MUTED));
-                        ui.add_space(10.0);
-                        let ver = if self.update_checking { "Checking…".to_string() } else { format!("v{}", update::CURRENT) };
+                        let ver = if self.update_checking {
+                            "Checking…".to_string()
+                        } else {
+                            format!("v{}", update::CURRENT)
+                        };
                         if ui
-                            .add(egui::Button::new(RichText::new(ver).small().color(MUTED)).frame(false))
+                            .add(
+                                egui::Button::new(RichText::new(ver).small().color(MUTED))
+                                    .frame(false),
+                            )
                             .on_hover_text("Check for updates")
                             .clicked()
                         {
@@ -854,7 +1165,10 @@ impl App {
                         if let Some(a) = &self.update {
                             let label = format!("⬆ Update to v{}", a.version);
                             if ui
-                                .add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(GREEN))
+                                .add(
+                                    egui::Button::new(RichText::new(label).color(Color32::WHITE))
+                                        .fill(GREEN),
+                                )
                                 .on_hover_text("See what's new and update")
                                 .clicked()
                             {
@@ -865,7 +1179,8 @@ impl App {
                             let now = ui.input(|i| i.time);
                             if now - t < 6.0 {
                                 ui.label(RichText::new(n).small().color(MUTED));
-                                ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                                ui.ctx()
+                                    .request_repaint_after(std::time::Duration::from_millis(500));
                             } else {
                                 self.update_note = None;
                             }
@@ -875,17 +1190,37 @@ impl App {
             });
     }
 
+    /// Sign the whole app out, and forget what every tab loaded with that sign-in.
+    fn sign_out(&mut self) {
+        let _ = config::clear_token();
+        self.kb = None;
+        self.user.clear();
+        self.report = None;
+        self.rewritten = None;
+        self.ai_undo = None;
+        self.boards.clear();
+        self.ts = None;
+        self.ts_boards.clear();
+        self.ts_error = None;
+        self.error = None;
+        self.screen = Screen::Login;
+    }
+
+    /// The app once signed in: the open tab fills the space below the top bar.
     fn main_screen(&mut self, ui: &mut Ui) {
-        self.top_bar(ui);
-        if !self.cfg.standup_tab_open {
-            egui::CentralPanel::default()
-                .frame(Frame::new().fill(BG))
-                .show(ui, |ui| {
-                    ui.centered_and_justified(|ui| {
-                        ui.label(RichText::new("Click Standup Summary above to open it.").color(MUTED));
+        match self.cfg.tab.as_str() {
+            "standup" => {}
+            "timesheet" => return self.timesheet_screen(ui),
+            _ => {
+                egui::CentralPanel::default()
+                    .frame(Frame::new().fill(BG))
+                    .show(ui, |ui| {
+                        ui.centered_and_justified(|ui| {
+                            ui.label(RichText::new("Click a tab above to open it.").color(MUTED));
+                        });
                     });
-                });
-            return;
+                return;
+            }
         }
         self.sidebar(ui);
 
@@ -1179,30 +1514,47 @@ impl App {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(BG).inner_margin(Margin::same(18)))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.set_max_width(ui.available_width());
-                    let Some(report) = &mut self.report else {
-                        ui.add_space(60.0);
-                        ui.vertical_centered(|ui| {
-                            if self.busy {
-                                ui.spinner();
-                                ui.label(RichText::new("Reading your tickets…").color(MUTED));
-                            } else {
-                                ui.label(RichText::new("Pick a date range and press Generate.").color(MUTED));
-                            }
-                        });
-                        return;
-                    };
-                    ticket_section(ui, "✅  What I accomplished", GREEN, &mut report.accomplished,
-                        "Nothing moved to In Review or Done in this range.");
-                    ui.add_space(18.0);
-                    ticket_section(ui, "🔨  What I am working on", ACCENT, &mut report.working,
-                        "No in-progress tickets were updated in this range.");
-                    ui.add_space(18.0);
-                    ticket_section(ui, "⛔  Blockers", RED, &mut report.blockers, "None");
-                    ui.add_space(18.0);
-                    let n = report.log.len();
-                    egui::CollapsingHeader::new(RichText::new(format!("Why these tickets ({n})")).color(MUTED))
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.set_max_width(ui.available_width());
+                        let Some(report) = &mut self.report else {
+                            ui.add_space(60.0);
+                            ui.vertical_centered(|ui| {
+                                if self.busy {
+                                    ui.spinner();
+                                    ui.label(RichText::new("Reading your tickets…").color(MUTED));
+                                } else {
+                                    ui.label(
+                                        RichText::new("Pick a date range and press Generate.")
+                                            .color(MUTED),
+                                    );
+                                }
+                            });
+                            return;
+                        };
+                        ticket_section(
+                            ui,
+                            "✅  What I accomplished",
+                            GREEN,
+                            &mut report.accomplished,
+                            "Nothing moved to In Review or Done in this range.",
+                        );
+                        ui.add_space(18.0);
+                        ticket_section(
+                            ui,
+                            "🔨  What I am working on",
+                            ACCENT,
+                            &mut report.working,
+                            "No in-progress tickets were updated in this range.",
+                        );
+                        ui.add_space(18.0);
+                        ticket_section(ui, "⛔  Blockers", RED, &mut report.blockers, "None");
+                        ui.add_space(18.0);
+                        let n = report.log.len();
+                        egui::CollapsingHeader::new(
+                            RichText::new(format!("Why these tickets ({n})")).color(MUTED),
+                        )
                         .open(Some(self.show_log))
                         .show(ui, |ui| {
                             for l in &report.log {
@@ -1212,7 +1564,7 @@ impl App {
                         .header_response
                         .clicked()
                         .then(|| self.show_log = !self.show_log);
-                });
+                    });
             });
     }
 }
@@ -1221,6 +1573,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.handle_messages(&ctx);
+        self.top_bar(ui);
         match self.screen {
             Screen::Connecting => {
                 egui::CentralPanel::default()
@@ -1232,7 +1585,10 @@ impl eframe::App for App {
             Screen::Login => self.login_screen(ui),
             Screen::Main => self.main_screen(ui),
         }
-        if self.cfg.check_for_updates && self.update.is_none() && self.last_update_check.elapsed() > UPDATE_EVERY {
+        if self.cfg.check_for_updates
+            && self.update.is_none()
+            && self.last_update_check.elapsed() > UPDATE_EVERY
+        {
             self.check_updates(&ctx, false);
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(60 * 30));
@@ -1252,17 +1608,34 @@ impl App {
             let mut go = false;
             let resp = egui::Modal::new(egui::Id::unique("update")).show(ctx, |ui| {
                 ui.set_width(520.0);
-                ui.label(RichText::new(format!("Update to v{}", a.version)).size(18.0).strong().color(TEXT));
-                ui.label(RichText::new(format!("You have v{}. Here's what changes:", update::CURRENT)).color(MUTED));
+                ui.label(
+                    RichText::new(format!("Update to v{}", a.version))
+                        .size(18.0)
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "You have v{}. Here's what changes:",
+                        update::CURRENT
+                    ))
+                    .color(MUTED),
+                );
                 ui.add_space(8.0);
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| markdown(ui, &a.notes));
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .show(ui, |ui| markdown(ui, &a.notes));
                 ui.add_space(10.0);
                 if let Some(e) = &self.update_error {
                     ui.label(RichText::new(e).small().color(RED));
                     ui.add_space(6.0);
                 }
                 ui.horizontal(|ui| {
-                    let label = if busy { "Updating…" } else { "Update and restart" };
+                    let label = if busy {
+                        "Updating…"
+                    } else {
+                        "Update and restart"
+                    };
                     if primary_button(ui, label, !busy, 180.0).clicked() {
                         go = true;
                     }
@@ -1285,9 +1658,16 @@ impl App {
             let mut close = false;
             let resp = egui::Modal::new(egui::Id::unique("whats_new")).show(ctx, |ui| {
                 ui.set_width(520.0);
-                ui.label(RichText::new(format!("What's new in v{}", update::CURRENT)).size(18.0).strong().color(TEXT));
+                ui.label(
+                    RichText::new(format!("What's new in v{}", update::CURRENT))
+                        .size(18.0)
+                        .strong()
+                        .color(TEXT),
+                );
                 ui.add_space(8.0);
-                egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| markdown(ui, &notes));
+                egui::ScrollArea::vertical()
+                    .max_height(400.0)
+                    .show(ui, |ui| markdown(ui, &notes));
                 ui.add_space(10.0);
                 if primary_button(ui, "Got it", true, 120.0).clicked() {
                     close = true;
@@ -1308,7 +1688,12 @@ fn markdown(ui: &mut Ui, md: &str) {
             ui.add_space(4.0);
         } else if let Some(h) = t.strip_prefix("## ") {
             ui.add_space(4.0);
-            ui.label(RichText::new(format!("Version {}", h.trim())).strong().size(15.0).color(TEXT));
+            ui.label(
+                RichText::new(format!("Version {}", h.trim()))
+                    .strong()
+                    .size(15.0)
+                    .color(TEXT),
+            );
         } else if let Some(h) = t.strip_prefix("### ") {
             ui.label(RichText::new(h.trim()).strong().color(ACCENT));
         } else {
@@ -1373,11 +1758,21 @@ fn apply_theme(ctx: &egui::Context) {
         style.spacing.item_spacing = Vec2::new(8.0, 8.0);
         style.spacing.button_padding = Vec2::new(12.0, 6.0);
         style.spacing.interact_size.y = 30.0;
-        style.text_styles.insert(TextStyle::Body, FontId::proportional(15.0));
-        style.text_styles.insert(TextStyle::Button, FontId::proportional(15.0));
-        style.text_styles.insert(TextStyle::Small, FontId::proportional(12.5));
-        style.text_styles.insert(TextStyle::Monospace, FontId::monospace(13.5));
-        style.text_styles.insert(TextStyle::Heading, FontId::proportional(20.0));
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::proportional(15.0));
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(15.0));
+        style
+            .text_styles
+            .insert(TextStyle::Small, FontId::proportional(12.5));
+        style
+            .text_styles
+            .insert(TextStyle::Monospace, FontId::monospace(13.5));
+        style
+            .text_styles
+            .insert(TextStyle::Heading, FontId::proportional(20.0));
     });
 }
 
@@ -1392,7 +1787,12 @@ fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 fn section_title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text.to_uppercase()).small().strong().color(MUTED));
+    ui.label(
+        RichText::new(text.to_uppercase())
+            .small()
+            .strong()
+            .color(MUTED),
+    );
     ui.add_space(4.0);
 }
 
@@ -1402,12 +1802,22 @@ fn field_label(ui: &mut Ui, text: &str) {
 
 /// A tab in the top bar: filled with an accent underline when open.
 fn tab_button(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
-    let rt = RichText::new(text).size(16.0).strong().color(if selected { TEXT } else { MUTED });
+    let rt = RichText::new(text)
+        .size(16.0)
+        .strong()
+        .color(if selected { TEXT } else { MUTED });
     let resp = ui
         .add(
             egui::Button::new(rt)
                 .fill(if selected { CARD } else { Color32::TRANSPARENT })
-                .stroke(Stroke::new(1.0, if selected { BORDER } else { Color32::TRANSPARENT }))
+                .stroke(Stroke::new(
+                    1.0,
+                    if selected {
+                        BORDER
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                ))
                 .corner_radius(CornerRadius::same(8))
                 .min_size(Vec2::new(0.0, 34.0)),
         )
@@ -1415,7 +1825,10 @@ fn tab_button(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
     if selected {
         let r = resp.rect;
         ui.painter().line_segment(
-            [egui::pos2(r.left() + 10.0, r.bottom() - 1.0), egui::pos2(r.right() - 10.0, r.bottom() - 1.0)],
+            [
+                egui::pos2(r.left() + 10.0, r.bottom() - 1.0),
+                egui::pos2(r.right() - 10.0, r.bottom() - 1.0),
+            ],
             Stroke::new(2.5, ACCENT),
         );
     }
@@ -1426,7 +1839,14 @@ fn primary_button(ui: &mut Ui, text: &str, enabled: bool, width: f32) -> egui::R
     let btn = egui::Button::new(RichText::new(text).strong().color(Color32::WHITE))
         .fill(if enabled { ACCENT } else { CARD_HOVER })
         .corner_radius(CornerRadius::same(8))
-        .min_size(Vec2::new(if width.is_finite() { width } else { ui.available_width() }, 36.0));
+        .min_size(Vec2::new(
+            if width.is_finite() {
+                width
+            } else {
+                ui.available_width()
+            },
+            36.0,
+        ));
     ui.add_enabled(enabled, btn)
 }
 
@@ -1455,7 +1875,11 @@ fn chip(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
 }
 
 fn day_chip(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
-    let (fill, color) = if selected { (ACCENT, Color32::WHITE) } else { (CARD, TEXT) };
+    let (fill, color) = if selected {
+        (ACCENT, Color32::WHITE)
+    } else {
+        (CARD, TEXT)
+    };
     ui.add(
         egui::Button::new(RichText::new(text).color(color))
             .fill(fill)
@@ -1469,7 +1893,10 @@ fn day_chip(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
 fn toggle_row(ui: &mut Ui, on: &mut bool, label: &str) {
     ui.horizontal(|ui| {
         toggle(ui, on);
-        if ui.add(egui::Label::new(label).sense(egui::Sense::click())).clicked() {
+        if ui
+            .add(egui::Label::new(label).sense(egui::Sense::click()))
+            .clicked()
+        {
             *on = !*on;
         }
     });
@@ -1494,15 +1921,21 @@ fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
 
 /// Date picker (egui_extras works with jiff dates; the rest of the app uses chrono).
 fn date_button(ui: &mut Ui, id: &str, date: &mut NaiveDate) -> bool {
-    let Ok(mut d) = jiff::civil::Date::new(date.year() as i16, date.month() as i8, date.day() as i8)
+    let Ok(mut d) =
+        jiff::civil::Date::new(date.year() as i16, date.month() as i8, date.day() as i8)
     else {
         return false;
     };
     let changed = ui
-        .add(DatePickerButton::new(&mut d).id_salt(id).calendar_week(false))
+        .add(
+            DatePickerButton::new(&mut d)
+                .id_salt(id)
+                .calendar_week(false),
+        )
         .changed();
     if changed {
-        if let Some(n) = NaiveDate::from_ymd_opt(d.year() as i32, d.month() as u32, d.day() as u32) {
+        if let Some(n) = NaiveDate::from_ymd_opt(d.year() as i32, d.month() as u32, d.day() as u32)
+        {
             *date = n;
         }
     }
@@ -1512,7 +1945,11 @@ fn date_button(ui: &mut Ui, id: &str, date: &mut NaiveDate) -> bool {
 fn time_input(ui: &mut Ui, id: &str, t: &mut (u32, u32)) {
     ui.push_id(id, |ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        ui.add(egui::DragValue::new(&mut t.0).range(0..=23).custom_formatter(|v, _| format!("{:02}", v as u32)));
+        ui.add(
+            egui::DragValue::new(&mut t.0)
+                .range(0..=23)
+                .custom_formatter(|v, _| format!("{:02}", v as u32)),
+        );
         ui.label(":");
         ui.add(
             egui::DragValue::new(&mut t.1)
@@ -1523,6 +1960,230 @@ fn time_input(ui: &mut Ui, id: &str, t: &mut (u32, u32)) {
     });
 }
 
+/// Colour for a board, so blocks from the same board match.
+fn board_color(name: &str) -> Color32 {
+    const COLORS: [Color32; 6] = [
+        Color32::from_rgb(0x58, 0x65, 0xf2),
+        Color32::from_rgb(0x3b, 0xa5, 0x5d),
+        Color32::from_rgb(0xe6, 0x7e, 0x22),
+        Color32::from_rgb(0xeb, 0x45, 0x9e),
+        Color32::from_rgb(0x1a, 0xbc, 0x9c),
+        Color32::from_rgb(0x9b, 0x59, 0xb6),
+    ];
+    let h = name
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    COLORS[h as usize % COLORS.len()]
+}
+
+/// Daily calendar: one column per day, hours down the side, a block per ticket from its
+/// first to its last update that day. Overlapping blocks sit side by side.
+fn calendar(ui: &mut Ui, t: &Timesheet) {
+    use chrono::Timelike;
+    const HOUR_H: f32 = 80.0;
+    const GUTTER: f32 = 52.0;
+    const HEAD_H: f32 = 44.0;
+    const MIN_MINUTES: f32 = 15.0;
+    let mins = |d: &chrono::DateTime<Local>| d.hour() as f32 * 60.0 + d.minute() as f32;
+    // Show the hours that have updates, at least 08:00 to 18:00.
+    let first_h = t
+        .entries
+        .iter()
+        .map(|e| e.start.hour())
+        .min()
+        .unwrap_or(8)
+        .min(8);
+    let last_h = t
+        .entries
+        .iter()
+        .map(|e| ((mins(&e.end) + MIN_MINUTES) / 60.0).ceil() as u32)
+        .max()
+        .unwrap_or(18)
+        .clamp(18, 24);
+    let hours = last_h - first_h;
+    let n = t.days.len().max(1) as f32;
+    let base_w = ((ui.available_width() - GUTTER - 14.0) / n).max(170.0);
+    // Lay out each day first, so a busy day can be given a wider column.
+    let layouts: Vec<(Vec<(usize, f32, f32, usize)>, Vec<usize>)> = t
+        .days
+        .iter()
+        .map(|day| {
+            let entries: Vec<&timesheet::Entry> = t.on(*day).collect();
+            // Overlapping blocks sit side by side. Lanes are worked out per group of blocks that
+            // overlap, so a block on its own still gets the full column width.
+            let mut placed: Vec<(usize, f32, f32, usize)> = Vec::new(); // lane, start, end, group
+            let mut group_lanes: Vec<usize> = Vec::new();
+            let mut lane_end: Vec<f32> = Vec::new();
+            let mut group_end = f32::MIN;
+            for e in &entries {
+                let (s, en) = (
+                    mins(&e.start),
+                    mins(&e.end).max(mins(&e.start) + MIN_MINUTES),
+                );
+                if s >= group_end {
+                    group_lanes.push(0);
+                    lane_end.clear();
+                }
+                let lane = match lane_end.iter().position(|end| *end <= s) {
+                    Some(l) => l,
+                    None => {
+                        lane_end.push(0.0);
+                        lane_end.len() - 1
+                    }
+                };
+                lane_end[lane] = en;
+                group_end = lane_end.iter().cloned().fold(f32::MIN, f32::max);
+                let g = group_lanes.len() - 1;
+                group_lanes[g] = group_lanes[g].max(lane + 1);
+                placed.push((lane, s, en, g));
+            }
+            (placed, group_lanes)
+        })
+        .collect();
+    let widths: Vec<f32> = layouts
+        .iter()
+        .map(|(_, g)| base_w.max(g.iter().copied().max().unwrap_or(1) as f32 * 120.0))
+        .collect();
+    let xs: Vec<f32> = widths
+        .iter()
+        .scan(0.0, |acc, w| {
+            let x = *acc;
+            *acc += w;
+            Some(x)
+        })
+        .collect();
+    let size = Vec2::new(
+        GUTTER + widths.iter().sum::<f32>(),
+        HEAD_H + HOUR_H * hours as f32 + 8.0,
+    );
+    let link = Color32::from_rgb(0x00, 0xa8, 0xfc);
+
+    egui::ScrollArea::both()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let p = ui.painter_at(rect);
+            let top = rect.top() + HEAD_H;
+            let y_of = |m: f32| top + (m - first_h as f32 * 60.0) / 60.0 * HOUR_H;
+            // hour lines and labels
+            for h in first_h..=last_h {
+                let y = y_of(h as f32 * 60.0);
+                p.line_segment(
+                    [
+                        egui::pos2(rect.left() + GUTTER, y),
+                        egui::pos2(rect.right(), y),
+                    ],
+                    Stroke::new(1.0, BORDER),
+                );
+                p.text(
+                    egui::pos2(rect.left() + GUTTER - 8.0, y),
+                    egui::Align2::RIGHT_CENTER,
+                    format!("{h:02}:00"),
+                    FontId::proportional(12.0),
+                    MUTED,
+                );
+            }
+            let today = Local::now().date_naive();
+            for (i, day) in t.days.iter().enumerate() {
+                let x = rect.left() + GUTTER + xs[i];
+                p.line_segment(
+                    [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                    Stroke::new(1.0, BORDER),
+                );
+                let entries: Vec<&timesheet::Entry> = t.on(*day).collect();
+                let n_tickets = entries
+                    .iter()
+                    .map(|e| e.card_id.as_str())
+                    .collect::<std::collections::HashSet<_>>()
+                    .len();
+                p.text(
+                    egui::pos2(x + 10.0, rect.top() + 6.0),
+                    egui::Align2::LEFT_TOP,
+                    day.format("%a %d %b").to_string(),
+                    FontId::proportional(14.0),
+                    if *day == today { ACCENT } else { TEXT },
+                );
+                p.text(
+                    egui::pos2(x + 10.0, rect.top() + 25.0),
+                    egui::Align2::LEFT_TOP,
+                    match n_tickets {
+                        0 => "No updates".to_string(),
+                        1 => "1 ticket".to_string(),
+                        k => format!("{k} tickets"),
+                    },
+                    FontId::proportional(11.5),
+                    MUTED,
+                );
+                let (placed, group_lanes) = &layouts[i];
+                let col_w = widths[i];
+                for (e, &(lane, s, en, g)) in entries.iter().zip(placed) {
+                    let lane_w = (col_w - 8.0) / group_lanes[g] as f32;
+                    let r = egui::Rect::from_min_max(
+                        egui::pos2(x + 4.0 + lane_w * lane as f32, y_of(s) + 1.0),
+                        egui::pos2(x + 4.0 + lane_w * (lane as f32 + 1.0) - 3.0, y_of(en) - 1.0),
+                    );
+                    let id = ui.scope_id().with(("ts", &e.card_id, e.start.timestamp()));
+                    let resp = ui.interact(r, id, egui::Sense::click());
+                    let col = board_color(&e.board);
+                    p.rect_filled(
+                        r,
+                        CornerRadius::same(6),
+                        col.gamma_multiply(if resp.hovered() { 0.45 } else { 0.3 }),
+                    );
+                    p.rect_filled(
+                        egui::Rect::from_min_size(r.min, Vec2::new(3.0, r.height())),
+                        CornerRadius::same(2),
+                        col,
+                    );
+                    let text_rect = r.shrink2(Vec2::new(8.0, 2.0));
+                    let galley = ui.painter().layout(
+                        e.title.clone(),
+                        FontId::proportional(12.5),
+                        TEXT,
+                        text_rect.width().max(10.0),
+                    );
+                    p.with_clip_rect(text_rect.intersect(rect))
+                        .galley(text_rect.min, galley, TEXT);
+                    let resp = resp.on_hover_ui(|ui| {
+                        ui.set_max_width(360.0);
+                        ui.label(RichText::new(&e.title).strong().color(TEXT));
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · {} · {}–{}",
+                                e.board,
+                                e.list,
+                                e.start.format("%H:%M"),
+                                e.end.format("%H:%M")
+                            ))
+                            .small()
+                            .color(MUTED),
+                        );
+                        ui.add_space(4.0);
+                        for ev in &e.events {
+                            let who = if ev.by_me { "" } else { " (someone else)" };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}  {}{who}",
+                                    ev.at.format("%H:%M"),
+                                    ev.what
+                                ))
+                                .small(),
+                            );
+                        }
+                        ui.label(
+                            RichText::new("Click to open the ticket")
+                                .small()
+                                .color(link),
+                        );
+                    });
+                    if resp.clicked() {
+                        let _ = open::that_detached(&e.url);
+                    }
+                }
+            }
+        });
+}
+
 fn ticket_section(ui: &mut Ui, title: &str, color: Color32, items: &mut [Item], empty: &str) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).size(17.0).strong().color(TEXT));
@@ -1531,7 +2192,9 @@ fn ticket_section(ui: &mut Ui, title: &str, color: Color32, items: &mut [Item], 
             .fill(color.gamma_multiply(0.25))
             .corner_radius(CornerRadius::same(10))
             .inner_margin(Margin::symmetric(8, 2))
-            .show(ui, |ui| ui.label(RichText::new(n.to_string()).small().strong().color(color)));
+            .show(ui, |ui| {
+                ui.label(RichText::new(n.to_string()).small().strong().color(color))
+            });
     });
     ui.add_space(6.0);
     if items.is_empty() {
@@ -1584,7 +2247,11 @@ fn ticket_row(ui: &mut Ui, it: &mut Item, color: Color32) {
                     .on_hover_text("Click to edit the wording");
                     let when = it
                         .when
-                        .map(|t| t.with_timezone(&Local).format("%a %d %b, %H:%M").to_string())
+                        .map(|t| {
+                            t.with_timezone(&Local)
+                                .format("%a %d %b, %H:%M")
+                                .to_string()
+                        })
                         .unwrap_or_default();
                     let status = match it.stage {
                         Stage::Review => RichText::new(&it.list).small().color(AMBER),
@@ -1601,9 +2268,18 @@ fn ticket_row(ui: &mut Ui, it: &mut Item, color: Color32) {
                             ui.label(RichText::new("·").small().color(MUTED));
                             ui.label(RichText::new(when).small().color(MUTED));
                         }
-                        if !it.summary.trim().eq_ignore_ascii_case(it.title.trim().trim_end_matches('.')) {
+                        if !it
+                            .summary
+                            .trim()
+                            .eq_ignore_ascii_case(it.title.trim().trim_end_matches('.'))
+                        {
                             ui.label(RichText::new("·").small().color(MUTED));
-                            ui.label(RichText::new(format!("“{}”", it.title)).small().italics().color(MUTED));
+                            ui.label(
+                                RichText::new(format!("“{}”", it.title))
+                                    .small()
+                                    .italics()
+                                    .color(MUTED),
+                            );
                         }
                     });
                 });
@@ -1622,7 +2298,11 @@ fn discord_preview(ui: &mut Ui, message: &str) {
         // "[(In Review)](<url>) text": the status is the link, the text follows.
         let (label, url, text) = match text.strip_prefix('[').and_then(|r| r.split_once("](<")) {
             Some((label, rest)) => match rest.split_once(">)") {
-                Some((url, after)) => (Some(label.to_string()), Some(url.to_string()), after.trim_start()),
+                Some((url, after)) => (
+                    Some(label.to_string()),
+                    Some(url.to_string()),
+                    after.trim_start(),
+                ),
                 None => (None, None, text),
             },
             None => (None, None, text),
@@ -1658,7 +2338,12 @@ fn discord_preview(ui: &mut Ui, message: &str) {
                 } else if let (Some(url), Some(label)) = (&url, &label) {
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.hyperlink_to(RichText::new(label).size(15.0).color(Color32::from_rgb(0x00, 0xa8, 0xfc)), url);
+                        ui.hyperlink_to(
+                            RichText::new(label)
+                                .size(15.0)
+                                .color(Color32::from_rgb(0x00, 0xa8, 0xfc)),
+                            url,
+                        );
                         ui.add(egui::Label::new(job).wrap());
                     });
                 } else {

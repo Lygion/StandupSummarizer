@@ -1,6 +1,6 @@
 //! Turning "mon", "wed-fri", "2026-12-21 09:00..2026-12-23 17:00" etc. into a time window.
 
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono::{
     DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc,
     Weekday,
@@ -179,7 +179,7 @@ pub fn parse_range(
             return from_days(d, d, from_time, to_time);
         }
         "this-week" | "thisweek" | "week" => {
-            return from_days(monday_of(today), today, from_time, to_time)
+            return from_days(monday_of(today), today, from_time, to_time);
         }
         "last-week" | "lastweek" => {
             let m = monday_of(today) - Duration::days(7);
@@ -248,9 +248,18 @@ mod tests {
 
     #[test]
     fn times() {
-        assert_eq!(parse_time("9am").unwrap(), NaiveTime::from_hms_opt(9, 0, 0).unwrap());
-        assert_eq!(parse_time("17:30").unwrap(), NaiveTime::from_hms_opt(17, 30, 0).unwrap());
-        assert_eq!(parse_time("5:15pm").unwrap(), NaiveTime::from_hms_opt(17, 15, 0).unwrap());
+        assert_eq!(
+            parse_time("9am").unwrap(),
+            NaiveTime::from_hms_opt(9, 0, 0).unwrap()
+        );
+        assert_eq!(
+            parse_time("17:30").unwrap(),
+            NaiveTime::from_hms_opt(17, 30, 0).unwrap()
+        );
+        assert_eq!(
+            parse_time("5:15pm").unwrap(),
+            NaiveTime::from_hms_opt(17, 15, 0).unwrap()
+        );
         assert_eq!(parse_time("12am").unwrap(), NaiveTime::MIN);
         assert!(parse_time("25:00").is_err());
     }
