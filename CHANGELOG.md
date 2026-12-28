@@ -6,7 +6,7 @@ version without one, and the app shows it before and after updating.
 ## 1.10.6 - 2026-12-28
 
 ### Changed
-- **Copied Timesheet tickets include their titles.** The clipboard button next to a date now copies each ticket's title with its link on the line below, and a blank line between tickets.
+- **Copied Timesheet tickets include their titles.** The clipboard button next to a date now copies a bullet list with each ticket's title and its link on the line below.
 
 ## 1.10.5 - 2026-12-28
 

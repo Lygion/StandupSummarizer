@@ -9,7 +9,7 @@ Pick a date range (optionally limited to times of day) and the boards to read, t
 tickets with a day in that range appear on a daily calendar with one column per day. Each ticket shows once, as a
 single card listing every change made to it. Its day is when it moved to In Review; if it never went to review, your
 comment starting with "done", then your latest comment, then its move to Done, then its latest update. Click a card to open the ticket. The
-clipboard button next to a date copies that day's tickets, each title with its link below it.
+clipboard button next to a date copies that day's tickets as a bullet list, each title with its link below it.
 
 ## Standup Summary
 

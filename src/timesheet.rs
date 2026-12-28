@@ -58,14 +58,14 @@ pub struct Timesheet {
 }
 
 impl Timesheet {
-    /// A day's tickets in calendar order: each title with its link on the line below, and a
-    /// blank line between tickets.
+    /// A day's tickets in calendar order: a Markdown bullet with each title, and
+    /// its link indented on the line below.
     pub fn links(&self, day: NaiveDate) -> String {
         let tickets: Vec<String> = self
             .on(day)
-            .map(|e| format!("{}\n{}", e.title.trim(), e.url))
+            .map(|e| format!("- {}\n  {}", e.title.trim(), e.url))
             .collect();
-        tickets.join("\n\n")
+        tickets.join("\n")
     }
 
     pub fn on(&self, day: NaiveDate) -> impl Iterator<Item = &Entry> {
@@ -469,9 +469,9 @@ mod tests {
         };
         assert_eq!(
             t.links(first),
-            "Fix door\nhttps://k/1\n\nAdd lamp\nhttps://k/2"
+            "- Fix door\n  https://k/1\n- Add lamp\n  https://k/2"
         );
-        assert_eq!(t.links(next), "Move wall\nhttps://k/3");
+        assert_eq!(t.links(next), "- Move wall\n  https://k/3");
     }
 
     #[test]
