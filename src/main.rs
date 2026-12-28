@@ -1406,7 +1406,7 @@ impl App {
                     });
 
                 ui.add_space(12.0);
-                Frame::new()
+                let preview = Frame::new()
                     .fill(DISCORD_BG)
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(Margin::same(14))
@@ -1428,6 +1428,12 @@ impl App {
                             }
                         }
                     });
+                if let Some(m) = &message {
+                    let r = preview.response.rect;
+                    let at = egui::pos2(r.right() - 38.0, r.top() + 10.0);
+                    let r = egui::Rect::from_min_size(at, Vec2::splat(28.0));
+                    copy_button(ui, r, "Copy standup", "Copy the standup message", || m.clone());
+                }
                 ui.add_space(8.0);
                 if let Some(m) = &message {
                     let n = m.chars().count();
@@ -2166,7 +2172,9 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
                 if !cell.is_empty() {
                     let at = egui::pos2(x(i) + col_w - 38.0, head.top() + 10.0);
                     let r = egui::Rect::from_min_size(at, Vec2::splat(28.0));
-                    copy_links_button(ui, r, t, *day);
+                    let name = format!("Copy tickets for {}", day.format("%a %d %b"));
+                    let hint = "Copy the titles and links of this day's tickets";
+                    copy_button(ui, r, &name, hint, || t.links(*day));
                 }
             }
             p.hline(view.x_range(), head.bottom(), line);
@@ -2207,9 +2215,9 @@ fn changes_text(ui: &Ui, e: &timesheet::Entry, width: f32) -> Arc<egui::Galley> 
     ui.painter().layout_job(job)
 }
 
-/// Copies the titles and links of a day's tickets. Shows a tick for a moment afterwards.
-fn copy_links_button(ui: &mut Ui, r: egui::Rect, t: &Timesheet, day: NaiveDate) {
-    let id = ui.scope_id().with(("copy links", day));
+/// A 📋 button at `r` that copies `text()`. Shows a tick for a moment afterwards.
+fn copy_button(ui: &mut Ui, r: egui::Rect, name: &str, hint: &str, text: impl FnOnce() -> String) {
+    let id = ui.scope_id().with(("copy", name));
     let now = ui.input(|i| i.time);
     let copied = ui
         .data(|d| d.get_temp::<f64>(id))
@@ -2218,21 +2226,17 @@ fn copy_links_button(ui: &mut Ui, r: egui::Rect, t: &Timesheet, day: NaiveDate) 
     let button = egui::Button::new(RichText::new(icon).size(14.0).color(TEXT))
         .fill(CARD)
         .corner_radius(CornerRadius::same(6));
-    let resp = ui.put(r, button);
-    resp.widget_info(|| {
-        let name = format!("Copy links for {}", day.format("%a %d %b"));
-        egui::WidgetInfo::labeled(egui::Role::Button, true, name)
-    });
+    // In a child so that it can sit on top of something without moving what comes next.
+    let resp = ui
+        .new_child(egui::UiBuilder::new().max_rect(r))
+        .put(r, button);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     if resp.clicked() {
-        ui.copy_text(t.links(day));
+        ui.copy_text(text());
         ui.data_mut(|d| d.insert_temp(id, now));
         ui.request_repaint_after(std::time::Duration::from_secs(2));
     }
-    resp.on_hover_text(if copied {
-        "Copied"
-    } else {
-        "Copy the titles and links of this day's tickets"
-    });
+    resp.on_hover_text(if copied { "Copied" } else { hint });
 }
 
 /// One ticket in the calendar. `hit` is the part of `r` that can be seen and clicked.

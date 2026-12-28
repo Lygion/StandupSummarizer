@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.10.7 - 2026-12-28
+
+### Added
+- **Copy button on the standup itself.** The Discord preview has a clipboard button in its top right corner that copies the whole message.
+
 ## 1.10.6 - 2026-12-28
 
 ### Changed
