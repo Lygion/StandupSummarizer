@@ -2207,7 +2207,7 @@ fn changes_text(ui: &Ui, e: &timesheet::Entry, width: f32) -> Arc<egui::Galley> 
     ui.painter().layout_job(job)
 }
 
-/// Copies the links to a day's tickets as a list. Shows a tick for a moment afterwards.
+/// Copies the titles and links of a day's tickets. Shows a tick for a moment afterwards.
 fn copy_links_button(ui: &mut Ui, r: egui::Rect, t: &Timesheet, day: NaiveDate) {
     let id = ui.scope_id().with(("copy links", day));
     let now = ui.input(|i| i.time);
@@ -2231,7 +2231,7 @@ fn copy_links_button(ui: &mut Ui, r: egui::Rect, t: &Timesheet, day: NaiveDate) 
     resp.on_hover_text(if copied {
         "Copied"
     } else {
-        "Copy the links to this day's tickets as a list"
+        "Copy the titles and links of this day's tickets"
     });
 }
 
