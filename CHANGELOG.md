@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.10.0 - 2026-12-28
+
+### Changed
+- **The app is now called Kanban Tools.** Standup Summary is its first tab. The window title, Start menu and desktop shortcuts and the name in Settings > Apps change to Kanban Tools after updating. Your settings and sign-in stay as they are.
+
 ## 1.9.3 - 2026-12-28
 
 ### Changed

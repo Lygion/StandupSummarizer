@@ -33,7 +33,7 @@ const DISCORD_BG: Color32 = Color32::from_rgb(0x31, 0x33, 0x38);
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Standup Summary")
+            .with_title("Kanban Tools")
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([900.0, 560.0])
             .with_icon(
@@ -43,7 +43,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Standup Summary",
+        "Kanban Tools",
         options,
         Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))),
     )
@@ -625,7 +625,7 @@ impl App {
                         ui.set_width(360.0);
                         ui.vertical_centered(|ui| {
                             ui.label(RichText::new("📋").size(36.0));
-                            ui.label(RichText::new("Standup Summary").size(24.0).strong().color(TEXT));
+                            ui.label(RichText::new("Kanban Tools").size(24.0).strong().color(TEXT));
                             ui.label(RichText::new("Sign in to your Kanban board").color(MUTED));
                         });
                         ui.add_space(16.0);

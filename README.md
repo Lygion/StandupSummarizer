@@ -1,4 +1,8 @@
-# standup-summary
+# Kanban Tools
+
+A desktop app of small tools for your Kanban board. The first one, **Standup Summary**, is a tab in the top bar.
+
+## Standup Summary
 
 Builds your Discord standup message from a Planka-style Kanban board:
 
@@ -74,8 +78,8 @@ Tip: write a short "fixed by…" comment on tickets so the summary can say how y
 
 ## Install
 
-Run `StandupSummary-Setup-1.9.3.exe`. It installs for your user only (no admin prompt) into
-`%LOCALAPPDATA%\Programs\Standup Summary`, adds a Start menu entry and, if you leave it ticked, a desktop shortcut.
+Run `KanbanTools-Setup.exe` from the latest release. It installs for your user only (no admin prompt) into
+`%LOCALAPPDATA%\Programs\Kanban Tools`, adds a Start menu entry and, if you leave it ticked, a desktop shortcut.
 Uninstall from Windows Settings > Apps. Your login and settings in `%APPDATA%\standup-summary` are kept.
 
 ## Run it
@@ -141,7 +145,7 @@ update_repo = ""            # empty = Lygion/StandupSummarizer
 ## Build from source
 
 To rebuild the installer, install NSIS and run `makensis installer\installer.nsi` after building; it writes
-`dist\StandupSummary-Setup-<version>.exe`.
+`dist\KanbanTools-Setup-<version>.exe`.
 
 
 Needs Rust 1.94.1 or later (`rustup update`).

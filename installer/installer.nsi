@@ -1,18 +1,20 @@
-; Windows installer for Standup Summary. Build with: makensis installer/installer.nsi
+; Windows installer for Kanban Tools. Build with: makensis installer/installer.nsi
 Unicode true
 SetCompressor /SOLID lzma
 RequestExecutionLevel user
 
 !include "MUI2.nsh"
 
-!define APPNAME "Standup Summary"
-!define VERSION "1.9.3"
+!define APPNAME "Kanban Tools"
+; Name used before 1.10.0, whose shortcuts are replaced.
+!define OLDNAME "Standup Summary"
+!define VERSION "1.10.0"
 !define PUBLISHER "Lygion"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StandupSummary"
 !define BIN "..\target\x86_64-pc-windows-gnu\release"
 
 Name "${APPNAME}"
-OutFile "..\dist\StandupSummary-Setup-${VERSION}.exe"
+OutFile "..\dist\KanbanTools-Setup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APPNAME}"
 InstallDirRegKey HKCU "Software\StandupSummary" "InstallDir"
 VIProductVersion "${VERSION}.0"
@@ -47,6 +49,12 @@ Section "${APPNAME}" SecApp
   File "..\README.md"
   File "..\assets\icon.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  ; Shortcuts from before the rename.
+  Delete "$SMPROGRAMS\${OLDNAME}\${OLDNAME}.lnk"
+  Delete "$SMPROGRAMS\${OLDNAME}\Uninstall ${OLDNAME}.lnk"
+  RMDir "$SMPROGRAMS\${OLDNAME}"
+  Delete "$DESKTOP\${OLDNAME}.lnk"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\standup-summary.exe" "" "$INSTDIR\icon.ico"
@@ -84,6 +92,10 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APPNAME}\Uninstall ${APPNAME}.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
   Delete "$DESKTOP\${APPNAME}.lnk"
+  Delete "$SMPROGRAMS\${OLDNAME}\${OLDNAME}.lnk"
+  Delete "$SMPROGRAMS\${OLDNAME}\Uninstall ${OLDNAME}.lnk"
+  RMDir "$SMPROGRAMS\${OLDNAME}"
+  Delete "$DESKTOP\${OLDNAME}.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"
   DeleteRegKey HKCU "Software\StandupSummary"
   ; Your settings and login token in %APPDATA%\standup-summary are left in place.

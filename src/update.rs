@@ -294,6 +294,37 @@ pub fn sync_installed_version(exe: &Path) {
     let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\StandupSummary";
     if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(key, winreg::enums::KEY_SET_VALUE) {
         let _ = k.set_value("DisplayVersion", &CURRENT);
+        let _ = k.set_value("DisplayName", &APP_NAME);
+    }
+    rename_shortcuts();
+}
+
+/// The app's name, shown in the window title, shortcuts and Settings > Apps.
+pub const APP_NAME: &str = "Kanban Tools";
+
+/// After the rename, an updated copy still has the installer's old shortcut names.
+/// Rename them (the shortcuts keep pointing at the same exe).
+#[cfg(windows)]
+fn rename_shortcuts() {
+    const OLD_NAME: &str = "Standup Summary";
+    if let Some(programs) = dirs::data_dir().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs")) {
+        let old_dir = programs.join(OLD_NAME);
+        if old_dir.is_dir() {
+            let new_dir = programs.join(APP_NAME);
+            let _ = std::fs::create_dir_all(&new_dir);
+            let _ = std::fs::rename(old_dir.join(format!("{OLD_NAME}.lnk")), new_dir.join(format!("{APP_NAME}.lnk")));
+            let _ = std::fs::rename(
+                old_dir.join(format!("Uninstall {OLD_NAME}.lnk")),
+                new_dir.join(format!("Uninstall {APP_NAME}.lnk")),
+            );
+            let _ = std::fs::remove_dir(&old_dir);
+        }
+    }
+    if let Some(desk) = dirs::desktop_dir() {
+        let old = desk.join(format!("{OLD_NAME}.lnk"));
+        if old.exists() {
+            let _ = std::fs::rename(&old, desk.join(format!("{APP_NAME}.lnk")));
+        }
     }
 }
 
