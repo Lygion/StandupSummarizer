@@ -1,12 +1,11 @@
-//! Timesheet: your tickets that were updated in a date range, grouped by day, with the time
-//! of each update, for the calendar view.
+//! Timesheet: your tickets that were updated in a date range, each placed on the day and time
+//! of the update that best shows when it was done, for the calendar view.
 
 use crate::kanban::{Action, Kanban};
 use crate::range::Range;
 use anyhow::{Result, bail};
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 /// One update to a ticket.
 #[derive(Debug, Clone, PartialEq)]
@@ -17,8 +16,7 @@ pub struct Event {
     pub by_me: bool,
 }
 
-/// A stretch of updates to one ticket on one day: a block in the calendar from its first to
-/// its last update.
+/// A ticket in the calendar, placed at one moment (see `entry_for`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub card_id: String,
@@ -30,7 +28,11 @@ pub struct Entry {
     pub day: NaiveDate,
     pub start: DateTime<Local>,
     pub end: DateTime<Local>,
-    /// Oldest first.
+    /// Why it's placed at this time.
+    pub basis: Basis,
+    /// The update it's placed by, e.g. "Comment: done, added a loading screen".
+    pub reason: String,
+    /// Every update in the range, oldest first.
     pub events: Vec<Event>,
 }
 
@@ -42,16 +44,9 @@ impl Entry {
         if a == b { a } else { format!("{a}–{b}") }
     }
 
-    /// What happened, without repeats, moves first: "Moved to In Review, Edited".
+    /// The update the ticket is placed by.
     pub fn what(&self) -> String {
-        let mut v: Vec<&str> = Vec::new();
-        for e in &self.events {
-            if !v.contains(&e.what.as_str()) {
-                v.push(&e.what);
-            }
-        }
-        v.sort_by_key(|w| !w.starts_with("Moved"));
-        v.join(", ")
+        self.reason.clone()
     }
 }
 
@@ -140,68 +135,98 @@ pub fn describe(a: &Action) -> Option<String> {
     })
 }
 
-/// Group one ticket's actions into one entry per local day. Updates in the first 5 minutes after
-/// the ticket was created (the reporter setting it up) don't count.
-pub fn entries_for(
+/// Why a ticket sits where it does in the calendar, most important first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Basis {
+    /// Moved into an In Review column.
+    Review,
+    /// Your comment starting with "done" (for tickets never moved to review).
+    DoneComment,
+    /// Moved into a Done column.
+    Finished,
+    /// Any comment of yours.
+    Comment,
+    /// None of those: the latest update.
+    Update,
+}
+
+/// The ticket as one entry, placed at (in order of preference) its latest move into In Review,
+/// your latest comment starting with "done", its latest move into Done, your latest comment,
+/// or else its latest update, all within `range`. Updates in the first 5 minutes after the ticket was created
+/// (the reporter setting it up) don't count. None if nothing happened in the range.
+pub fn entry_for(
     card: (&str, &str, &str, &str, &str),
     created_at: DateTime<Utc>,
     actions: &[Action],
     range: &Range,
     me: &str,
-) -> Vec<Entry> {
+) -> Option<Entry> {
     let (card_id, title, board, list, url) = card;
     let setup_done = created_at + chrono::Duration::minutes(5);
-    let mut by_day: BTreeMap<NaiveDate, Vec<Event>> = BTreeMap::new();
+    let mut events = Vec::new();
+    let mut best: Option<(Basis, DateTime<Utc>, String)> = None;
     for a in actions {
         if a.created_at <= setup_done || !range.contains(a.created_at) {
             continue;
         }
         let Some(what) = describe(a) else { continue };
-        let at = a.created_at.with_timezone(&Local);
         let by_me = a.user_id.as_deref() == Some(me);
-        by_day
-            .entry(at.date_naive())
-            .or_default()
-            .push(Event { at, what, by_me });
-    }
-    let mut out = Vec::new();
-    for (day, mut events) in by_day {
-        events.sort_by_key(|e| e.at);
-        // Updates less than half an hour apart are one stretch of work; a longer gap starts a
-        // new block, so a ticket touched in the morning and again at night isn't one long block.
-        let mut sessions: Vec<Vec<Event>> = Vec::new();
-        for ev in events {
-            match sessions.last_mut() {
-                Some(cur)
-                    if ev.at - cur.last().unwrap().at
-                        <= chrono::Duration::minutes(SESSION_GAP_MIN) =>
-                {
-                    cur.push(ev)
+        let basis = match a.kind.as_str() {
+            "cardComment" | "commentCard" if by_me => {
+                let text = a.data.get("text").and_then(Value::as_str).unwrap_or("");
+                if text.trim_start().to_lowercase().starts_with("done") {
+                    Basis::DoneComment
+                } else {
+                    Basis::Comment
                 }
-                _ => sessions.push(vec![ev]),
             }
+            "cardMove" | "moveCard" => {
+                let to = a
+                    .data
+                    .get("listToName")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                match crate::summary::stage_of(to) {
+                    crate::summary::Stage::Review => Basis::Review,
+                    crate::summary::Stage::Done => Basis::Finished,
+                    _ => Basis::Update,
+                }
+            }
+            _ => Basis::Update,
+        };
+        // Better basis wins; for the same basis, the latest one.
+        let better = match &best {
+            None => true,
+            Some((b, t, _)) => basis < *b || (basis == *b && a.created_at > *t),
+        };
+        if better {
+            best = Some((basis, a.created_at, what.clone()));
         }
-        for events in sessions {
-            out.push(Entry {
-                card_id: card_id.into(),
-                title: title.into(),
-                board: board.into(),
-                list: list.into(),
-                url: url.into(),
-                day,
-                start: events.first().unwrap().at,
-                end: events.last().unwrap().at,
-                events,
-            });
-        }
+        events.push(Event {
+            at: a.created_at.with_timezone(&Local),
+            what,
+            by_me,
+        });
     }
-    out
+    let (basis, at, what) = best?;
+    events.sort_by_key(|e| e.at);
+    let at = at.with_timezone(&Local);
+    Some(Entry {
+        card_id: card_id.into(),
+        title: title.into(),
+        board: board.into(),
+        list: list.into(),
+        url: url.into(),
+        day: at.date_naive(),
+        start: at,
+        end: at,
+        basis,
+        reason: what,
+        events,
+    })
 }
 
-/// Updates closer together than this are one block in the calendar.
-pub const SESSION_GAP_MIN: i64 = 30;
-
-/// Your tickets on `boards` that were updated during `range`, one entry per ticket per day.
+/// Your tickets on `boards` that were updated during `range`, one entry per ticket.
 pub async fn build(kb: &Kanban, range: &Range, boards: &[String]) -> Result<Timesheet> {
     let me = kb.me().await?;
     let all = kb.boards().await?;
@@ -238,7 +263,7 @@ pub async fn build(kb: &Kanban, range: &Range, boards: &[String]) -> Result<Time
             futures::stream::iter(futs).buffered(8).collect().await;
         for (card, actions) in mine.into_iter().zip(histories) {
             let url = kb.card_url(&card.id);
-            entries.extend(entries_for(
+            entries.extend(entry_for(
                 (
                     &card.id,
                     &card.name,
@@ -279,89 +304,119 @@ mod tests {
         }
     }
 
-    #[test]
-    fn groups_by_day_and_skips_setup() {
+    fn setup() -> (DateTime<Utc>, DateTime<Utc>, Range) {
         let created = Utc.with_ymd_and_hms(2026, 12, 20, 8, 0, 0).unwrap();
         let day1 = Utc.with_ymd_and_hms(2026, 12, 21, 9, 0, 0).unwrap();
-        let day2 = Utc.with_ymd_and_hms(2026, 12, 22, 9, 0, 0).unwrap();
-        let actions = vec![
+        let range = Range {
+            start: Local.from_utc_datetime(&created.naive_utc()),
+            end: Local.from_utc_datetime(&(day1 + chrono::Duration::days(3)).naive_utc()),
+        };
+        (created, day1, range)
+    }
+
+    fn place(actions: &[Action]) -> Option<Entry> {
+        let (created, _, range) = setup();
+        entry_for(("c", "T", "B", "Done", "u"), created, actions, &range, "me")
+    }
+
+    #[test]
+    fn placed_by_review_then_done_comment_then_done_then_comment() {
+        let (created, d, _) = setup();
+        let h = chrono::Duration::hours;
+        use serde_json::json;
+        let mut actions = vec![
             act(
                 "cardMove",
-                day2,
+                d + h(30),
                 "me",
-                serde_json::json!({"listToName": "Done"}),
+                json!({"listToName": "In-Review"}),
+            ),
+            act(
+                "cardMove",
+                d + h(2),
+                "me",
+                json!({"listToName": "In Progress"}),
             ),
             act(
                 "cardComment",
-                day1 + chrono::Duration::minutes(20),
-                "bob",
-                serde_json::json!({"text": "fixed  it"}),
-            ),
-            act(
-                "cardCommentCreate",
-                day1 + chrono::Duration::minutes(20),
-                "bob",
-                serde_json::json!({}),
-            ),
-            act(
-                "cardMove",
-                day1,
+                d + h(3),
                 "me",
-                serde_json::json!({"listToName": "In Progress"}),
+                json!({"text": "Looked into it"}),
             ),
+            act(
+                "cardComment",
+                d + h(4),
+                "bob",
+                json!({"text": "done by bob"}),
+            ),
+            act(
+                "cardComment",
+                d + h(5),
+                "me",
+                json!({"text": "  Done: added a loading screen"}),
+            ),
+            act("cardCommentCreate", d + h(5), "me", json!({})),
+            act("cardUpdate", d + h(40), "me", json!({"cardPrevName": "x"})),
             act(
                 "cardAttachmentCreate",
                 created + chrono::Duration::minutes(1),
                 "x",
-                serde_json::json!({}),
+                json!({}),
             ),
-            act("cardCreate", created, "x", serde_json::json!({})),
+            act("cardCreate", created, "x", json!({})),
         ];
-        let range = Range {
-            start: Local.from_utc_datetime(&created.naive_utc()),
-            end: Local.from_utc_datetime(&(day2 + chrono::Duration::days(1)).naive_utc()),
-        };
-        let e = entries_for(
-            ("c", "T", "B", "Done", "u"),
-            created,
-            &actions,
-            &range,
-            "me",
-        );
-        let events: usize = e.iter().map(|x| x.events.len()).sum();
-        assert_eq!(events, 3);
-        let first = e
-            .iter()
-            .find(|x| x.events.iter().any(|ev| ev.what == "Moved to In Progress"))
-            .unwrap();
-        assert!(
-            first
-                .events
-                .iter()
-                .any(|ev| ev.what == "Comment: fixed it" && !ev.by_me)
-        );
-        assert!(first.start <= first.end);
-        assert_eq!(first.what(), "Moved to In Progress, Comment: fixed it");
-        assert!(first.time().contains('–'));
-        // A later update after a long gap is a separate block.
-        let late = vec![
-            act(
-                "cardMove",
-                day1,
-                "me",
-                serde_json::json!({"listToName": "A"}),
-            ),
-            act(
-                "cardMove",
-                day1 + chrono::Duration::hours(5),
-                "me",
-                serde_json::json!({"listToName": "B"}),
-            ),
-        ];
+        // 1. The move into review beats everything.
+        let e = place(&actions).unwrap();
         assert_eq!(
-            entries_for(("c", "T", "B", "Done", "u"), created, &late, &range, "me").len(),
-            2
+            (e.basis, e.start),
+            (Basis::Review, (d + h(30)).with_timezone(&Local))
         );
+        assert_eq!(e.day, e.start.date_naive());
+        assert_eq!(
+            e.events.len(),
+            6,
+            "setup and duplicate comment entries are left out"
+        );
+        assert!(
+            e.events
+                .iter()
+                .any(|ev| ev.what == "Comment: done by bob" && !ev.by_me)
+        );
+        // 2. Never in review: your own "done" comment (not bob's), even before a move to Done.
+        actions.retain(|a| a.data.get("listToName").and_then(Value::as_str) != Some("In-Review"));
+        actions.push(act(
+            "cardMove",
+            d + h(20),
+            "me",
+            json!({"listToName": "Done"}),
+        ));
+        let e = place(&actions).unwrap();
+        assert_eq!(
+            (e.basis, e.start),
+            (Basis::DoneComment, (d + h(5)).with_timezone(&Local))
+        );
+        // 3. No "done" comment: the move into Done.
+        actions.retain(|a| {
+            a.data.get("text").and_then(Value::as_str) != Some("  Done: added a loading screen")
+        });
+        let e = place(&actions).unwrap();
+        assert_eq!(
+            (e.basis, e.start),
+            (Basis::Finished, (d + h(20)).with_timezone(&Local))
+        );
+        // 4. Not finished: your latest comment.
+        actions.retain(|a| a.data.get("listToName").and_then(Value::as_str) != Some("Done"));
+        let e = place(&actions).unwrap();
+        assert_eq!(
+            (e.basis, e.what()),
+            (Basis::Comment, "Comment: Looked into it".to_string())
+        );
+        // 5. None of those: the latest update.
+        actions.retain(|a| !(a.kind == "cardComment" && a.user_id.as_deref() == Some("me")));
+        let e = place(&actions).unwrap();
+        assert_eq!((e.basis, e.what()), (Basis::Update, "Renamed".to_string()));
+        // Nothing in range: not shown.
+        assert!(place(&[act("cardCreate", created, "x", json!({}))]).is_none());
     }
 
     #[test]

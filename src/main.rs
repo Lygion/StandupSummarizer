@@ -526,7 +526,7 @@ impl App {
                                 .color(MUTED),
                         );
                         ui.label(
-                            RichText::new("Updates to a ticket under 30 minutes apart share a card. Hover for details, click to open the ticket.")
+                            RichText::new("Each ticket shows once, with all its changes in the range, on the day it moved to In Review. If it never went to review: your comment starting with \"done\", else its move to Done, else your latest comment, else its latest update. Click a ticket to open it.")
                                 .small()
                                 .color(MUTED),
                         );
@@ -1976,69 +1976,56 @@ fn board_color(name: &str) -> Color32 {
     COLORS[h as usize % COLORS.len()]
 }
 
-/// Daily calendar: one column per day, one row per hour, and a card per ticket in the hour its
-/// updates started. A row is as tall as its busiest day, so cards never overlap or widen a
-/// column. The day names and hours stay in view while scrolling.
+/// Daily calendar: one column per day with a card per ticket, on the day it was sent to review
+/// (or finished), listing every change made to it in the range. Day names stay at the top
+/// while scrolling; columns are at least `MIN_COLUMN` wide and scroll sideways after that.
 fn calendar(ui: &mut Ui, t: &Timesheet) {
-    use chrono::Timelike;
-    const GUTTER: f32 = 54.0;
     const HEAD_H: f32 = 48.0;
-    const MIN_COLUMN: f32 = 150.0;
-    const EMPTY_HOUR: f32 = 30.0;
+    const MIN_COLUMN: f32 = 190.0;
     const GAP: f32 = 6.0;
-    let hour_of = |e: &timesheet::Entry| e.start.hour();
-    // From the first hour with an update to the last.
-    let (Some(first), Some(last)) = (
-        t.entries.iter().map(hour_of).min(),
-        t.entries.iter().map(hour_of).max(),
-    ) else {
+    if t.entries.is_empty() {
         ui.label(
             RichText::new("None of your tickets on these boards were updated in this range.")
                 .color(MUTED),
         );
         return;
-    };
-    let col_w = ((ui.available_width() - GUTTER - 14.0) / t.days.len() as f32).max(MIN_COLUMN);
-    let text = |s: String, size: f32, color: Color32| {
+    }
+    let col_w = ((ui.available_width() - 14.0) / t.days.len() as f32).max(MIN_COLUMN);
+    let text = |s: String, size: f32, color: Color32, rows: usize| {
         let mut job =
             egui::text::LayoutJob::simple(s, FontId::proportional(size), color, col_w - 28.0);
-        job.wrap.max_rows = 2;
+        job.wrap.max_rows = rows;
         ui.painter().layout_job(job)
     };
     type Text = Arc<egui::Galley>;
-    let height = |c: &(&timesheet::Entry, Text, Text)| c.1.size().y + c.2.size().y + 16.0;
-    // Hour, row height, and each day's cards: entry, title, "09:05 · Moved to Done".
-    type Row<'a> = (u32, f32, Vec<Vec<(&'a timesheet::Entry, Text, Text)>>);
-    let rows: Vec<Row> = (first..=last)
-        .map(|hour| {
-            let cells: Vec<Vec<_>> = t
-                .days
-                .iter()
-                .map(|day| {
-                    t.on(*day)
-                        .filter(|e| hour_of(e) == hour)
-                        .map(|e| {
-                            let detail = format!("{} · {}", e.time(), e.what());
-                            (
-                                e,
-                                text(e.title.trim().to_string(), 14.0, TEXT),
-                                text(detail, 12.0, MUTED),
-                            )
-                        })
-                        .collect()
+    let height = |c: &(&timesheet::Entry, Text, Text)| c.1.size().y + c.2.size().y + 18.0;
+    // Each day's cards: entry, title, and its changes one per line ("09:05  Moved to Done").
+    let days: Vec<Vec<(&timesheet::Entry, Text, Text)>> = t
+        .days
+        .iter()
+        .map(|day| {
+            t.on(*day)
+                .map(|e| {
+                    let changes = e
+                        .events
+                        .iter()
+                        .map(|ev| format!("{}  {}", ev.at.format("%a %H:%M"), ev.what))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (
+                        e,
+                        text(e.title.trim().to_string(), 14.0, TEXT, 2),
+                        text(changes, 12.0, MUTED, usize::MAX),
+                    )
                 })
-                .collect();
-            let tallest = cells
-                .iter()
-                .map(|c| c.iter().map(|c| height(c) + GAP).sum::<f32>())
-                .fold(0.0, f32::max);
-            (hour, (tallest + GAP).max(EMPTY_HOUR), cells)
+                .collect()
         })
         .collect();
-    let size = Vec2::new(
-        GUTTER + col_w * t.days.len() as f32,
-        HEAD_H + rows.iter().map(|r| r.1).sum::<f32>(),
-    );
+    let tallest = days
+        .iter()
+        .map(|c| c.iter().map(|c| height(c) + GAP).sum::<f32>())
+        .fold(0.0, f32::max);
+    let size = Vec2::new(col_w * t.days.len() as f32, HEAD_H + GAP + tallest);
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
@@ -2046,59 +2033,36 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
             let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let view = ui.clip_rect();
             let p = ui.painter().clone();
-            let x = |i: usize| area.left() + GUTTER + col_w * i as f32;
+            let x = |i: usize| area.left() + col_w * i as f32;
             let line = Stroke::new(1.0, BORDER.gamma_multiply(0.7));
             let today = Local::now().date_naive();
-            // Where cards can be seen: not under the day names or hours.
-            let open = egui::Rect::from_min_max(view.min + Vec2::new(GUTTER, HEAD_H), view.max);
+            // Where cards can be seen: not under the day names.
+            let open = egui::Rect::from_min_max(view.min + Vec2::new(0.0, HEAD_H), view.max);
 
-            for i in 0..t.days.len() {
-                p.vline(x(i), area.y_range(), line);
+            for i in 1..t.days.len() {
+                p.vline(x(i), area.y_range().union(view.y_range()), line);
             }
-            let mut y = area.top() + HEAD_H;
-            for (_, row_h, cells) in &rows {
-                p.hline(area.x_range(), y, line);
-                for (i, cell) in cells.iter().enumerate() {
-                    let mut top = y + GAP;
-                    for card in cell {
-                        let r = egui::Rect::from_min_size(
-                            egui::pos2(x(i) + 5.0, top),
-                            Vec2::new(col_w - 10.0, height(card)),
-                        );
-                        top += r.height() + GAP;
-                        if r.intersects(open) {
-                            timesheet_card(ui, &p, r, r.intersect(open), card.0, &card.1, &card.2);
-                        }
+            for (i, cell) in days.iter().enumerate() {
+                let mut top = area.top() + HEAD_H + GAP;
+                for card in cell {
+                    let r = egui::Rect::from_min_size(
+                        egui::pos2(x(i) + 5.0, top),
+                        Vec2::new(col_w - 10.0, height(card)),
+                    );
+                    top += r.height() + GAP;
+                    if r.intersects(open) {
+                        timesheet_card(ui, &p, r, r.intersect(open), card.0, &card.1, &card.2);
                     }
                 }
-                y += row_h;
             }
 
-            // Hours, then day names, on top of whatever has scrolled under them.
-            let side = egui::Rect::from_min_size(view.min, Vec2::new(GUTTER, view.height()));
-            p.rect_filled(side, CornerRadius::ZERO, BG);
-            let mut y = area.top() + HEAD_H;
-            for (hour, row_h, _) in &rows {
-                p.text(
-                    egui::pos2(side.right() - 8.0, y + 7.0),
-                    egui::Align2::RIGHT_TOP,
-                    format!("{hour:02}:00"),
-                    FontId::proportional(12.0),
-                    MUTED,
-                );
-                y += row_h;
-            }
+            // Day names, on top of whatever has scrolled under them.
             let head = egui::Rect::from_min_size(view.min, Vec2::new(view.width(), HEAD_H));
             p.rect_filled(head, CornerRadius::ZERO, BG);
-            let names = p.with_clip_rect(head.with_min_x(side.right()));
-            for (i, day) in t.days.iter().enumerate() {
-                let n = t
-                    .on(*day)
-                    .map(|e| e.card_id.as_str())
-                    .collect::<std::collections::HashSet<_>>()
-                    .len();
-                let count = match n {
-                    0 => "No updates".to_string(),
+            let names = p.with_clip_rect(head);
+            for (i, (day, cell)) in t.days.iter().zip(&days).enumerate() {
+                let count = match cell.len() {
+                    0 => "No tickets".to_string(),
                     1 => "1 ticket".to_string(),
                     k => format!("{k} tickets"),
                 };
@@ -2128,7 +2092,7 @@ fn timesheet_card(
     title: &Arc<egui::Galley>,
     detail: &Arc<egui::Galley>,
 ) {
-    let id = ui.scope_id().with(("ts", &e.card_id, e.start.timestamp()));
+    let id = ui.scope_id().with(("ts", &e.card_id));
     let resp = ui
         .interact(hit, id, egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);

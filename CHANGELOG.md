@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.10.1 - 2026-12-28
+
+### Changed
+- **Timesheet Tracker shows each ticket once.** The hour rows are gone: each day lists one card per ticket, with every change made to it in the range on that card. A ticket sits on the day it moved to In Review; if it never went to review, the day of your comment starting with "done", then its move to Done, then your latest comment.
+
 ## 1.10.0 - 2026-12-28
 
 ### Changed
