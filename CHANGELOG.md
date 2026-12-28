@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.9.3 - 2026-12-28
+
+### Changed
+- **Standup Summary is now a tab** in the top bar. Click it to open the app in the space below, and click it again to close it. The app remembers whether it was open.
+
 ## 1.9.2 - 2026-12-22
 
 ### Changed

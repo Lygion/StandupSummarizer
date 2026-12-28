@@ -74,7 +74,7 @@ Tip: write a short "fixed by…" comment on tickets so the summary can say how y
 
 ## Install
 
-Run `StandupSummary-Setup-1.9.2.exe`. It installs for your user only (no admin prompt) into
+Run `StandupSummary-Setup-1.9.3.exe`. It installs for your user only (no admin prompt) into
 `%LOCALAPPDATA%\Programs\Standup Summary`, adds a Start menu entry and, if you leave it ticked, a desktop shortcut.
 Uninstall from Windows Settings > Apps. Your login and settings in `%APPDATA%\standup-summary` are kept.
 

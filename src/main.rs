@@ -825,7 +825,11 @@ impl App {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("📋  Standup Summary").size(18.0).strong().color(TEXT));
+                    // Tabs: each tool opens in the space below. Click an open tab to close it.
+                    if tab_button(ui, "📋  Standup Summary", self.cfg.standup_tab_open).clicked() {
+                        self.cfg.standup_tab_open = !self.cfg.standup_tab_open;
+                        let _ = self.cfg.save();
+                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
                             .add(egui::Button::new(RichText::new("Sign out").color(MUTED)).frame(false))
@@ -873,6 +877,16 @@ impl App {
 
     fn main_screen(&mut self, ui: &mut Ui) {
         self.top_bar(ui);
+        if !self.cfg.standup_tab_open {
+            egui::CentralPanel::default()
+                .frame(Frame::new().fill(BG))
+                .show(ui, |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.label(RichText::new("Click Standup Summary above to open it.").color(MUTED));
+                    });
+                });
+            return;
+        }
         self.sidebar(ui);
 
         let message: Option<String> = match (&self.rewritten, &self.report) {
@@ -1384,6 +1398,28 @@ fn section_title(ui: &mut Ui, text: &str) {
 
 fn field_label(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).small().color(MUTED));
+}
+
+/// A tab in the top bar: filled with an accent underline when open.
+fn tab_button(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
+    let rt = RichText::new(text).size(16.0).strong().color(if selected { TEXT } else { MUTED });
+    let resp = ui
+        .add(
+            egui::Button::new(rt)
+                .fill(if selected { CARD } else { Color32::TRANSPARENT })
+                .stroke(Stroke::new(1.0, if selected { BORDER } else { Color32::TRANSPARENT }))
+                .corner_radius(CornerRadius::same(8))
+                .min_size(Vec2::new(0.0, 34.0)),
+        )
+        .on_hover_text(if selected { "Close" } else { "Open" });
+    if selected {
+        let r = resp.rect;
+        ui.painter().line_segment(
+            [egui::pos2(r.left() + 10.0, r.bottom() - 1.0), egui::pos2(r.right() - 10.0, r.bottom() - 1.0)],
+            Stroke::new(2.5, ACCENT),
+        );
+    }
+    resp
 }
 
 fn primary_button(ui: &mut Ui, text: &str, enabled: bool, width: f32) -> egui::Response {

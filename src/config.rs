@@ -49,6 +49,8 @@ pub struct Config {
     pub update_repo: String,
     /// The version that ran last time, to show "What's new" once after an update.
     pub last_version: String,
+    /// Whether the Standup Summary tab was open when the app was last closed.
+    pub standup_tab_open: bool,
 }
 
 impl Default for Config {
@@ -67,6 +69,7 @@ impl Default for Config {
             check_for_updates: true,
             update_repo: String::new(),
             last_version: String::new(),
+            standup_tab_open: true,
         }
     }
 }
