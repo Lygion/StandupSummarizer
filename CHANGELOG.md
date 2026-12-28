@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.10.3 - 2026-12-28
+
+### Changed
+- **Timesheet cards highlight column moves.** Each "Moved to …" change is highlighted in its column's colour: In Review amber, Done green, Blocked red, others blue.
+
 ## 1.10.2 - 2026-12-28
 
 ### Fixed

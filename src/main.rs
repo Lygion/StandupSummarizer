@@ -2006,16 +2006,10 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
         .map(|day| {
             t.on(*day)
                 .map(|e| {
-                    let changes = e
-                        .events
-                        .iter()
-                        .map(|ev| format!("{}  {}", ev.at.format("%d %b %H:%M"), ev.what))
-                        .collect::<Vec<_>>()
-                        .join("\n");
                     (
                         e,
                         text(e.title.trim().to_string(), 14.0, TEXT, 2),
-                        text(changes, 12.0, MUTED, usize::MAX),
+                        changes_text(ui, e, col_w - 28.0),
                     )
                 })
                 .collect()
@@ -2080,6 +2074,40 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
             }
             p.hline(view.x_range(), head.bottom(), line);
         });
+}
+
+/// A ticket's changes, one per line ("21 Dec 09:05  Moved to Done"), with each move to another
+/// column highlighted in that column's colour.
+fn changes_text(ui: &Ui, e: &timesheet::Entry, width: f32) -> Arc<egui::Galley> {
+    let font = FontId::proportional(12.0);
+    let plain = egui::TextFormat::simple(font.clone(), MUTED);
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = width;
+    for (i, ev) in e.events.iter().enumerate() {
+        let nl = if i == 0 { "" } else { "\n" };
+        job.append(
+            &format!("{nl}{}  ", ev.at.format("%d %b %H:%M")),
+            0.0,
+            plain.clone(),
+        );
+        let format = match ev.what.strip_prefix("Moved to ") {
+            Some(list) => {
+                let color = match summary::stage_of(list) {
+                    Stage::Review => AMBER,
+                    Stage::Done => GREEN,
+                    Stage::Blocked => RED,
+                    _ => ACCENT,
+                };
+                egui::TextFormat {
+                    background: color.gamma_multiply(0.22),
+                    ..egui::TextFormat::simple(font.clone(), color)
+                }
+            }
+            None => plain.clone(),
+        };
+        job.append(&ev.what, 0.0, format);
+    }
+    ui.painter().layout_job(job)
 }
 
 /// One ticket in the calendar. `hit` is the part of `r` that can be seen and clicked.
