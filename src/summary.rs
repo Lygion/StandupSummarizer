@@ -186,7 +186,7 @@ pub fn render(accomplished: &[Item], working: &[Item], blockers: &[Item]) -> Str
 }
 
 /// "[@Ben](#mention-123)" -> "@Ben"
-fn clean_mentions(s: &str) -> String {
+pub fn clean_mentions(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(i) = rest.find("[@") {

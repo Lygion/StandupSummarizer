@@ -6,10 +6,9 @@ A desktop app of small tools for your Kanban board, one per tab in the top bar: 
 ## Timesheet Tracker
 
 Pick a date range (optionally limited to times of day) and the boards to read, then press **Show timesheet**. Your
-tickets that were updated in that range appear on a daily calendar with one column per day. Each ticket shows once,
-as a single card listing every change made to it in the range. Its day is when it moved to In Review; if it never
-went to review, your comment starting with "done", then its move to Done, then your latest comment, then its latest
-update. Click a card to open the ticket.
+tickets with a day in that range appear on a daily calendar with one column per day. Each ticket shows once, as a
+single card listing every change made to it. Its day is when it moved to In Review; if it never went to review, your
+comment starting with "done", then your latest comment, then its move to Done, then its latest update. Click a card to open the ticket.
 
 ## Standup Summary
 

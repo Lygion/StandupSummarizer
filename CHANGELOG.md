@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.10.2 - 2026-12-28
+
+### Fixed
+- **Timesheet tickets aren't repeated across weeks.** A ticket has one day whichever dates you pick, so it no longer shows again the next week when someone else closes it. Each card lists every change made to the ticket, with its date. Your latest comment now comes before the move to Done when choosing a ticket's day.
+
 ## 1.10.1 - 2026-12-28
 
 ### Changed

@@ -32,7 +32,7 @@ pub struct Entry {
     pub basis: Basis,
     /// The update it's placed by, e.g. "Comment: done, added a loading screen".
     pub reason: String,
-    /// Every update in the range, oldest first.
+    /// Every update, whatever the day, oldest first.
     pub events: Vec<Event>,
 }
 
@@ -85,7 +85,10 @@ pub fn describe(a: &Action) -> Option<String> {
         // Planka logs a comment twice; keep the one that has the text.
         "cardCommentCreate" => return None,
         "cardMove" | "moveCard" => format!("Moved to {}", s("listToName")),
-        "cardComment" | "commentCard" => format!("Comment: {}", short(s("text"))),
+        "cardComment" | "commentCard" => format!(
+            "Comment: {}",
+            short(crate::summary::clean_mentions(&s("text")))
+        ),
         // Dragging a ticket up or down its column only changes its position.
         "cardUpdate" | "updateCard"
             if a.data.get("cardPosition").is_some()
@@ -142,18 +145,19 @@ pub enum Basis {
     Review,
     /// Your comment starting with "done" (for tickets never moved to review).
     DoneComment,
+    /// Any other comment of yours.
+    Comment,
     /// Moved into a Done column.
     Finished,
-    /// Any comment of yours.
-    Comment,
     /// None of those: the latest update.
     Update,
 }
 
 /// The ticket as one entry, placed at (in order of preference) its latest move into In Review,
-/// your latest comment starting with "done", its latest move into Done, your latest comment,
-/// or else its latest update, all within `range`. Updates in the first 5 minutes after the ticket was created
-/// (the reporter setting it up) don't count. None if nothing happened in the range.
+/// your latest comment starting with "done", your latest comment, its latest move into Done, or
+/// else its latest update. None if that isn't in `range`: `actions` is the ticket's whole
+/// history, so it has the same place whatever the range. Other updates in the first 5 minutes
+/// after the ticket was created (the reporter setting it up) don't count.
 pub fn entry_for(
     card: (&str, &str, &str, &str, &str),
     created_at: DateTime<Utc>,
@@ -166,9 +170,6 @@ pub fn entry_for(
     let mut events = Vec::new();
     let mut best: Option<(Basis, DateTime<Utc>, String)> = None;
     for a in actions {
-        if a.created_at <= setup_done || !range.contains(a.created_at) {
-            continue;
-        }
         let Some(what) = describe(a) else { continue };
         let by_me = a.user_id.as_deref() == Some(me);
         let basis = match a.kind.as_str() {
@@ -194,6 +195,9 @@ pub fn entry_for(
             }
             _ => Basis::Update,
         };
+        if basis == Basis::Update && a.created_at <= setup_done {
+            continue;
+        }
         // Better basis wins; for the same basis, the latest one.
         let better = match &best {
             None => true,
@@ -208,7 +212,7 @@ pub fn entry_for(
             by_me,
         });
     }
-    let (basis, at, what) = best?;
+    let (basis, at, what) = best.filter(|(_, at, _)| range.contains(*at))?;
     events.sort_by_key(|e| e.at);
     let at = at.with_timezone(&Local);
     Some(Entry {
@@ -226,7 +230,7 @@ pub fn entry_for(
     })
 }
 
-/// Your tickets on `boards` that were updated during `range`, one entry per ticket.
+/// Your tickets on `boards` whose place in the calendar is in `range`, one entry per ticket.
 pub async fn build(kb: &Kanban, range: &Range, boards: &[String]) -> Result<Timesheet> {
     let me = kb.me().await?;
     let all = kb.boards().await?;
@@ -257,7 +261,7 @@ pub async fn build(kb: &Kanban, range: &Range, boards: &[String]) -> Result<Time
         use futures::StreamExt;
         let futs: Vec<_> = mine
             .iter()
-            .map(|c| Box::pin(kb.actions_since(&c.id, range.start_utc())))
+            .map(|c| Box::pin(kb.actions_since(&c.id, DateTime::<Utc>::MIN_UTC)))
             .collect();
         let histories: Vec<Result<Vec<Action>>> =
             futures::stream::iter(futs).buffered(8).collect().await;
@@ -320,7 +324,7 @@ mod tests {
     }
 
     #[test]
-    fn placed_by_review_then_done_comment_then_done_then_comment() {
+    fn placed_by_review_then_done_comment_then_comment_then_done() {
         let (created, d, _) = setup();
         let h = chrono::Duration::hours;
         use serde_json::json;
@@ -395,28 +399,41 @@ mod tests {
             (e.basis, e.start),
             (Basis::DoneComment, (d + h(5)).with_timezone(&Local))
         );
-        // 3. No "done" comment: the move into Done.
+        // 3. No "done" comment: your latest comment, even though it moved to Done later.
         actions.retain(|a| {
             a.data.get("text").and_then(Value::as_str) != Some("  Done: added a loading screen")
         });
         let e = place(&actions).unwrap();
         assert_eq!(
-            (e.basis, e.start),
-            (Basis::Finished, (d + h(20)).with_timezone(&Local))
-        );
-        // 4. Not finished: your latest comment.
-        actions.retain(|a| a.data.get("listToName").and_then(Value::as_str) != Some("Done"));
-        let e = place(&actions).unwrap();
-        assert_eq!(
             (e.basis, e.what()),
             (Basis::Comment, "Comment: Looked into it".to_string())
         );
-        // 5. None of those: the latest update.
+        // 4. No comment of yours: the move into Done.
         actions.retain(|a| !(a.kind == "cardComment" && a.user_id.as_deref() == Some("me")));
+        let e = place(&actions).unwrap();
+        assert_eq!(
+            (e.basis, e.start),
+            (Basis::Finished, (d + h(20)).with_timezone(&Local))
+        );
+        // 5. None of those: the latest update.
+        actions.retain(|a| a.data.get("listToName").and_then(Value::as_str) != Some("Done"));
         let e = place(&actions).unwrap();
         assert_eq!((e.basis, e.what()), (Basis::Update, "Renamed".to_string()));
         // Nothing in range: not shown.
         assert!(place(&[act("cardCreate", created, "x", json!({}))]).is_none());
+        // In review before the range and closed in it: not shown again.
+        assert!(
+            place(&[
+                act(
+                    "cardMove",
+                    created - h(24),
+                    "me",
+                    json!({"listToName": "In Review"})
+                ),
+                act("cardMove", d, "bob", json!({"listToName": "Done"})),
+            ])
+            .is_none()
+        );
     }
 
     #[test]

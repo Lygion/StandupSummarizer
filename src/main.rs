@@ -526,7 +526,7 @@ impl App {
                                 .color(MUTED),
                         );
                         ui.label(
-                            RichText::new("Each ticket shows once, with all its changes in the range, on the day it moved to In Review. If it never went to review: your comment starting with \"done\", else its move to Done, else your latest comment, else its latest update. Click a ticket to open it.")
+                            RichText::new("Each ticket shows once, with all its changes, on the day it moved to In Review. If it never went to review: your comment starting with \"done\", else your latest comment, else its move to Done, else its latest update. Click a ticket to open it.")
                                 .small()
                                 .color(MUTED),
                         );
@@ -1977,7 +1977,7 @@ fn board_color(name: &str) -> Color32 {
 }
 
 /// Daily calendar: one column per day with a card per ticket, on the day it was sent to review
-/// (or finished), listing every change made to it in the range. Day names stay at the top
+/// (or finished), listing every change made to it. Day names stay at the top
 /// while scrolling; columns are at least `MIN_COLUMN` wide and scroll sideways after that.
 fn calendar(ui: &mut Ui, t: &Timesheet) {
     const HEAD_H: f32 = 48.0;
@@ -1985,7 +1985,7 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
     const GAP: f32 = 6.0;
     if t.entries.is_empty() {
         ui.label(
-            RichText::new("None of your tickets on these boards were updated in this range.")
+            RichText::new("None of your tickets on these boards have a day in this range.")
                 .color(MUTED),
         );
         return;
@@ -1999,7 +1999,7 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
     };
     type Text = Arc<egui::Galley>;
     let height = |c: &(&timesheet::Entry, Text, Text)| c.1.size().y + c.2.size().y + 18.0;
-    // Each day's cards: entry, title, and its changes one per line ("09:05  Moved to Done").
+    // Each day's cards: entry, title, and its changes one per line ("21 Dec 09:05  Moved to Done").
     let days: Vec<Vec<(&timesheet::Entry, Text, Text)>> = t
         .days
         .iter()
@@ -2009,7 +2009,7 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
                     let changes = e
                         .events
                         .iter()
-                        .map(|ev| format!("{}  {}", ev.at.format("%a %H:%M"), ev.what))
+                        .map(|ev| format!("{}  {}", ev.at.format("%d %b %H:%M"), ev.what))
                         .collect::<Vec<_>>()
                         .join("\n");
                     (
@@ -2137,7 +2137,9 @@ fn timesheet_card(
         ui.add_space(4.0);
         for ev in &e.events {
             let who = if ev.by_me { "" } else { " (someone else)" };
-            ui.label(RichText::new(format!("{}  {}{who}", ev.at.format("%H:%M"), ev.what)).small());
+            ui.label(
+                RichText::new(format!("{}  {}{who}", ev.at.format("%d %b %H:%M"), ev.what)).small(),
+            );
         }
         ui.label(
             RichText::new("Click to open the ticket")
