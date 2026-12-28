@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.10.4 - 2026-12-28
+
+### Added
+- **Copy a day's ticket links in the Timesheet Tracker.** The clipboard button next to each date copies the links to that day's tickets as a list, ready to paste somewhere else.
+
 ## 1.10.3 - 2026-12-28
 
 ### Changed

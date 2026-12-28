@@ -58,6 +58,12 @@ pub struct Timesheet {
 }
 
 impl Timesheet {
+    /// The links to a day's tickets as a list, in calendar order: "- <url>" on each line.
+    pub fn links(&self, day: NaiveDate) -> String {
+        let lines: Vec<String> = self.on(day).map(|e| format!("- {}", e.url)).collect();
+        lines.join("\n")
+    }
+
     pub fn on(&self, day: NaiveDate) -> impl Iterator<Item = &Entry> {
         self.entries.iter().filter(move |e| e.day == day)
     }
@@ -434,6 +440,30 @@ mod tests {
             ])
             .is_none()
         );
+    }
+
+    #[test]
+    fn lists_a_days_links() {
+        let (_, d, _) = setup();
+        let on = |days: i64, url: &str| {
+            let at = d + chrono::Duration::days(days);
+            let to = serde_json::json!({"listToName": "In Review"});
+            let mut e = place(&[act("cardMove", at, "me", to)]).unwrap();
+            e.url = url.into();
+            e
+        };
+        let entries = vec![
+            on(0, "https://k/1"),
+            on(0, "https://k/2"),
+            on(1, "https://k/3"),
+        ];
+        let (first, next) = (entries[0].day, entries[2].day);
+        let t = Timesheet {
+            days: vec![first, next],
+            entries,
+        };
+        assert_eq!(t.links(first), "- https://k/1\n- https://k/2");
+        assert_eq!(t.links(next), "- https://k/3");
     }
 
     #[test]

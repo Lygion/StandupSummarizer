@@ -8,7 +8,7 @@ RequestExecutionLevel user
 !define APPNAME "Kanban Tools"
 ; Name used before 1.10.0, whose shortcuts are replaced.
 !define OLDNAME "Standup Summary"
-!define VERSION "1.10.3"
+!define VERSION "1.10.4"
 !define PUBLISHER "Lygion"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\StandupSummary"
 !define BIN "..\target\x86_64-pc-windows-gnu\release"

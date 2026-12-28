@@ -2071,6 +2071,11 @@ fn calendar(ui: &mut Ui, t: &Timesheet) {
                         color,
                     );
                 }
+                if !cell.is_empty() {
+                    let at = egui::pos2(x(i) + col_w - 38.0, head.top() + 10.0);
+                    let r = egui::Rect::from_min_size(at, Vec2::splat(28.0));
+                    copy_links_button(ui, r, t, *day);
+                }
             }
             p.hline(view.x_range(), head.bottom(), line);
         });
@@ -2108,6 +2113,34 @@ fn changes_text(ui: &Ui, e: &timesheet::Entry, width: f32) -> Arc<egui::Galley> 
         job.append(&ev.what, 0.0, format);
     }
     ui.painter().layout_job(job)
+}
+
+/// Copies the links to a day's tickets as a list. Shows a tick for a moment afterwards.
+fn copy_links_button(ui: &mut Ui, r: egui::Rect, t: &Timesheet, day: NaiveDate) {
+    let id = ui.scope_id().with(("copy links", day));
+    let now = ui.input(|i| i.time);
+    let copied = ui
+        .data(|d| d.get_temp::<f64>(id))
+        .is_some_and(|at| now - at < 2.0);
+    let icon = if copied { "✔" } else { "📋" };
+    let button = egui::Button::new(RichText::new(icon).size(14.0).color(TEXT))
+        .fill(CARD)
+        .corner_radius(CornerRadius::same(6));
+    let resp = ui.put(r, button);
+    resp.widget_info(|| {
+        let name = format!("Copy links for {}", day.format("%a %d %b"));
+        egui::WidgetInfo::labeled(egui::Role::Button, true, name)
+    });
+    if resp.clicked() {
+        ui.copy_text(t.links(day));
+        ui.data_mut(|d| d.insert_temp(id, now));
+        ui.request_repaint_after(std::time::Duration::from_secs(2));
+    }
+    resp.on_hover_text(if copied {
+        "Copied"
+    } else {
+        "Copy the links to this day's tickets as a list"
+    });
 }
 
 /// One ticket in the calendar. `hit` is the part of `r` that can be seen and clicked.

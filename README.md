@@ -8,7 +8,8 @@ A desktop app of small tools for your Kanban board, one per tab in the top bar: 
 Pick a date range (optionally limited to times of day) and the boards to read, then press **Show timesheet**. Your
 tickets with a day in that range appear on a daily calendar with one column per day. Each ticket shows once, as a
 single card listing every change made to it. Its day is when it moved to In Review; if it never went to review, your
-comment starting with "done", then your latest comment, then its move to Done, then its latest update. Click a card to open the ticket.
+comment starting with "done", then your latest comment, then its move to Done, then its latest update. Click a card to open the ticket. The
+clipboard button next to a date copies the links to that day's tickets as a list.
 
 ## Standup Summary
 
