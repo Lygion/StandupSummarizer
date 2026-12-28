@@ -201,7 +201,11 @@ impl Kanban {
             if page.is_empty() {
                 break;
             }
-            let reached_end = page.last().map(|a| a.created_at < since).unwrap_or(true);
+            // Nothing comes before a card's creation, so there's no need to ask for more.
+            let reached_end = page
+                .last()
+                .map(|a| a.created_at < since || a.kind == "cardCreate" || a.kind == "createCard")
+                .unwrap_or(true);
             before = page.last().map(|a| a.id.clone());
             out.extend(page);
             if reached_end {

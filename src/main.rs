@@ -526,7 +526,7 @@ impl App {
                                 .color(MUTED),
                         );
                         ui.label(
-                            RichText::new("Each block is a stretch of updates to a ticket (updates under 30 minutes apart). Hover for details, click to open the ticket.")
+                            RichText::new("Updates to a ticket under 30 minutes apart share a card. Hover for details, click to open the ticket.")
                                 .small()
                                 .color(MUTED),
                         );
@@ -1976,212 +1976,214 @@ fn board_color(name: &str) -> Color32 {
     COLORS[h as usize % COLORS.len()]
 }
 
-/// Daily calendar: one column per day, hours down the side, a block per ticket from its
-/// first to its last update that day. Overlapping blocks sit side by side.
+/// Daily calendar: one column per day, one row per hour, and a card per ticket in the hour its
+/// updates started. A row is as tall as its busiest day, so cards never overlap or widen a
+/// column. The day names and hours stay in view while scrolling.
 fn calendar(ui: &mut Ui, t: &Timesheet) {
     use chrono::Timelike;
-    const HOUR_H: f32 = 80.0;
-    const GUTTER: f32 = 52.0;
-    const HEAD_H: f32 = 44.0;
-    const MIN_MINUTES: f32 = 15.0;
-    let mins = |d: &chrono::DateTime<Local>| d.hour() as f32 * 60.0 + d.minute() as f32;
-    // Show the hours that have updates, at least 08:00 to 18:00.
-    let first_h = t
-        .entries
-        .iter()
-        .map(|e| e.start.hour())
-        .min()
-        .unwrap_or(8)
-        .min(8);
-    let last_h = t
-        .entries
-        .iter()
-        .map(|e| ((mins(&e.end) + MIN_MINUTES) / 60.0).ceil() as u32)
-        .max()
-        .unwrap_or(18)
-        .clamp(18, 24);
-    let hours = last_h - first_h;
-    let n = t.days.len().max(1) as f32;
-    let base_w = ((ui.available_width() - GUTTER - 14.0) / n).max(170.0);
-    // Lay out each day first, so a busy day can be given a wider column.
-    let layouts: Vec<(Vec<(usize, f32, f32, usize)>, Vec<usize>)> = t
-        .days
-        .iter()
-        .map(|day| {
-            let entries: Vec<&timesheet::Entry> = t.on(*day).collect();
-            // Overlapping blocks sit side by side. Lanes are worked out per group of blocks that
-            // overlap, so a block on its own still gets the full column width.
-            let mut placed: Vec<(usize, f32, f32, usize)> = Vec::new(); // lane, start, end, group
-            let mut group_lanes: Vec<usize> = Vec::new();
-            let mut lane_end: Vec<f32> = Vec::new();
-            let mut group_end = f32::MIN;
-            for e in &entries {
-                let (s, en) = (
-                    mins(&e.start),
-                    mins(&e.end).max(mins(&e.start) + MIN_MINUTES),
-                );
-                if s >= group_end {
-                    group_lanes.push(0);
-                    lane_end.clear();
-                }
-                let lane = match lane_end.iter().position(|end| *end <= s) {
-                    Some(l) => l,
-                    None => {
-                        lane_end.push(0.0);
-                        lane_end.len() - 1
-                    }
-                };
-                lane_end[lane] = en;
-                group_end = lane_end.iter().cloned().fold(f32::MIN, f32::max);
-                let g = group_lanes.len() - 1;
-                group_lanes[g] = group_lanes[g].max(lane + 1);
-                placed.push((lane, s, en, g));
-            }
-            (placed, group_lanes)
-        })
-        .collect();
-    let widths: Vec<f32> = layouts
-        .iter()
-        .map(|(_, g)| base_w.max(g.iter().copied().max().unwrap_or(1) as f32 * 120.0))
-        .collect();
-    let xs: Vec<f32> = widths
-        .iter()
-        .scan(0.0, |acc, w| {
-            let x = *acc;
-            *acc += w;
-            Some(x)
+    const GUTTER: f32 = 54.0;
+    const HEAD_H: f32 = 48.0;
+    const MIN_COLUMN: f32 = 150.0;
+    const EMPTY_HOUR: f32 = 30.0;
+    const GAP: f32 = 6.0;
+    let hour_of = |e: &timesheet::Entry| e.start.hour();
+    // From the first hour with an update to the last.
+    let (Some(first), Some(last)) = (
+        t.entries.iter().map(hour_of).min(),
+        t.entries.iter().map(hour_of).max(),
+    ) else {
+        ui.label(
+            RichText::new("None of your tickets on these boards were updated in this range.")
+                .color(MUTED),
+        );
+        return;
+    };
+    let col_w = ((ui.available_width() - GUTTER - 14.0) / t.days.len() as f32).max(MIN_COLUMN);
+    let text = |s: String, size: f32, color: Color32| {
+        let mut job =
+            egui::text::LayoutJob::simple(s, FontId::proportional(size), color, col_w - 28.0);
+        job.wrap.max_rows = 2;
+        ui.painter().layout_job(job)
+    };
+    type Text = Arc<egui::Galley>;
+    let height = |c: &(&timesheet::Entry, Text, Text)| c.1.size().y + c.2.size().y + 16.0;
+    // Hour, row height, and each day's cards: entry, title, "09:05 · Moved to Done".
+    type Row<'a> = (u32, f32, Vec<Vec<(&'a timesheet::Entry, Text, Text)>>);
+    let rows: Vec<Row> = (first..=last)
+        .map(|hour| {
+            let cells: Vec<Vec<_>> = t
+                .days
+                .iter()
+                .map(|day| {
+                    t.on(*day)
+                        .filter(|e| hour_of(e) == hour)
+                        .map(|e| {
+                            let detail = format!("{} · {}", e.time(), e.what());
+                            (
+                                e,
+                                text(e.title.trim().to_string(), 14.0, TEXT),
+                                text(detail, 12.0, MUTED),
+                            )
+                        })
+                        .collect()
+                })
+                .collect();
+            let tallest = cells
+                .iter()
+                .map(|c| c.iter().map(|c| height(c) + GAP).sum::<f32>())
+                .fold(0.0, f32::max);
+            (hour, (tallest + GAP).max(EMPTY_HOUR), cells)
         })
         .collect();
     let size = Vec2::new(
-        GUTTER + widths.iter().sum::<f32>(),
-        HEAD_H + HOUR_H * hours as f32 + 8.0,
+        GUTTER + col_w * t.days.len() as f32,
+        HEAD_H + rows.iter().map(|r| r.1).sum::<f32>(),
     );
-    let link = Color32::from_rgb(0x00, 0xa8, 0xfc);
 
     egui::ScrollArea::both()
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let p = ui.painter_at(rect);
-            let top = rect.top() + HEAD_H;
-            let y_of = |m: f32| top + (m - first_h as f32 * 60.0) / 60.0 * HOUR_H;
-            // hour lines and labels
-            for h in first_h..=last_h {
-                let y = y_of(h as f32 * 60.0);
-                p.line_segment(
-                    [
-                        egui::pos2(rect.left() + GUTTER, y),
-                        egui::pos2(rect.right(), y),
-                    ],
-                    Stroke::new(1.0, BORDER),
-                );
+            let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let view = ui.clip_rect();
+            let p = ui.painter().clone();
+            let x = |i: usize| area.left() + GUTTER + col_w * i as f32;
+            let line = Stroke::new(1.0, BORDER.gamma_multiply(0.7));
+            let today = Local::now().date_naive();
+            // Where cards can be seen: not under the day names or hours.
+            let open = egui::Rect::from_min_max(view.min + Vec2::new(GUTTER, HEAD_H), view.max);
+
+            for i in 0..t.days.len() {
+                p.vline(x(i), area.y_range(), line);
+            }
+            let mut y = area.top() + HEAD_H;
+            for (_, row_h, cells) in &rows {
+                p.hline(area.x_range(), y, line);
+                for (i, cell) in cells.iter().enumerate() {
+                    let mut top = y + GAP;
+                    for card in cell {
+                        let r = egui::Rect::from_min_size(
+                            egui::pos2(x(i) + 5.0, top),
+                            Vec2::new(col_w - 10.0, height(card)),
+                        );
+                        top += r.height() + GAP;
+                        if r.intersects(open) {
+                            timesheet_card(ui, &p, r, r.intersect(open), card.0, &card.1, &card.2);
+                        }
+                    }
+                }
+                y += row_h;
+            }
+
+            // Hours, then day names, on top of whatever has scrolled under them.
+            let side = egui::Rect::from_min_size(view.min, Vec2::new(GUTTER, view.height()));
+            p.rect_filled(side, CornerRadius::ZERO, BG);
+            let mut y = area.top() + HEAD_H;
+            for (hour, row_h, _) in &rows {
                 p.text(
-                    egui::pos2(rect.left() + GUTTER - 8.0, y),
-                    egui::Align2::RIGHT_CENTER,
-                    format!("{h:02}:00"),
+                    egui::pos2(side.right() - 8.0, y + 7.0),
+                    egui::Align2::RIGHT_TOP,
+                    format!("{hour:02}:00"),
                     FontId::proportional(12.0),
                     MUTED,
                 );
+                y += row_h;
             }
-            let today = Local::now().date_naive();
+            let head = egui::Rect::from_min_size(view.min, Vec2::new(view.width(), HEAD_H));
+            p.rect_filled(head, CornerRadius::ZERO, BG);
+            let names = p.with_clip_rect(head.with_min_x(side.right()));
             for (i, day) in t.days.iter().enumerate() {
-                let x = rect.left() + GUTTER + xs[i];
-                p.line_segment(
-                    [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                    Stroke::new(1.0, BORDER),
-                );
-                let entries: Vec<&timesheet::Entry> = t.on(*day).collect();
-                let n_tickets = entries
-                    .iter()
+                let n = t
+                    .on(*day)
                     .map(|e| e.card_id.as_str())
                     .collect::<std::collections::HashSet<_>>()
                     .len();
-                p.text(
-                    egui::pos2(x + 10.0, rect.top() + 6.0),
-                    egui::Align2::LEFT_TOP,
-                    day.format("%a %d %b").to_string(),
-                    FontId::proportional(14.0),
-                    if *day == today { ACCENT } else { TEXT },
-                );
-                p.text(
-                    egui::pos2(x + 10.0, rect.top() + 25.0),
-                    egui::Align2::LEFT_TOP,
-                    match n_tickets {
-                        0 => "No updates".to_string(),
-                        1 => "1 ticket".to_string(),
-                        k => format!("{k} tickets"),
-                    },
-                    FontId::proportional(11.5),
-                    MUTED,
-                );
-                let (placed, group_lanes) = &layouts[i];
-                let col_w = widths[i];
-                for (e, &(lane, s, en, g)) in entries.iter().zip(placed) {
-                    let lane_w = (col_w - 8.0) / group_lanes[g] as f32;
-                    let r = egui::Rect::from_min_max(
-                        egui::pos2(x + 4.0 + lane_w * lane as f32, y_of(s) + 1.0),
-                        egui::pos2(x + 4.0 + lane_w * (lane as f32 + 1.0) - 3.0, y_of(en) - 1.0),
+                let count = match n {
+                    0 => "No updates".to_string(),
+                    1 => "1 ticket".to_string(),
+                    k => format!("{k} tickets"),
+                };
+                let date = day.format("%a %d %b").to_string();
+                let color = if *day == today { ACCENT } else { TEXT };
+                for (dy, s, size, color) in [(6.0, date, 14.0, color), (25.0, count, 11.5, MUTED)] {
+                    names.text(
+                        egui::pos2(x(i) + 10.0, head.top() + dy),
+                        egui::Align2::LEFT_TOP,
+                        s,
+                        FontId::proportional(size),
+                        color,
                     );
-                    let id = ui.scope_id().with(("ts", &e.card_id, e.start.timestamp()));
-                    let resp = ui.interact(r, id, egui::Sense::click());
-                    let col = board_color(&e.board);
-                    p.rect_filled(
-                        r,
-                        CornerRadius::same(6),
-                        col.gamma_multiply(if resp.hovered() { 0.45 } else { 0.3 }),
-                    );
-                    p.rect_filled(
-                        egui::Rect::from_min_size(r.min, Vec2::new(3.0, r.height())),
-                        CornerRadius::same(2),
-                        col,
-                    );
-                    let text_rect = r.shrink2(Vec2::new(8.0, 2.0));
-                    let galley = ui.painter().layout(
-                        e.title.clone(),
-                        FontId::proportional(12.5),
-                        TEXT,
-                        text_rect.width().max(10.0),
-                    );
-                    p.with_clip_rect(text_rect.intersect(rect))
-                        .galley(text_rect.min, galley, TEXT);
-                    let resp = resp.on_hover_ui(|ui| {
-                        ui.set_max_width(360.0);
-                        ui.label(RichText::new(&e.title).strong().color(TEXT));
-                        ui.label(
-                            RichText::new(format!(
-                                "{} · {} · {}–{}",
-                                e.board,
-                                e.list,
-                                e.start.format("%H:%M"),
-                                e.end.format("%H:%M")
-                            ))
-                            .small()
-                            .color(MUTED),
-                        );
-                        ui.add_space(4.0);
-                        for ev in &e.events {
-                            let who = if ev.by_me { "" } else { " (someone else)" };
-                            ui.label(
-                                RichText::new(format!(
-                                    "{}  {}{who}",
-                                    ev.at.format("%H:%M"),
-                                    ev.what
-                                ))
-                                .small(),
-                            );
-                        }
-                        ui.label(
-                            RichText::new("Click to open the ticket")
-                                .small()
-                                .color(link),
-                        );
-                    });
-                    if resp.clicked() {
-                        let _ = open::that_detached(&e.url);
-                    }
                 }
             }
+            p.hline(view.x_range(), head.bottom(), line);
         });
+}
+
+/// One ticket in the calendar. `hit` is the part of `r` that can be seen and clicked.
+fn timesheet_card(
+    ui: &Ui,
+    p: &egui::Painter,
+    r: egui::Rect,
+    hit: egui::Rect,
+    e: &timesheet::Entry,
+    title: &Arc<egui::Galley>,
+    detail: &Arc<egui::Galley>,
+) {
+    let id = ui.scope_id().with(("ts", &e.card_id, e.start.timestamp()));
+    let resp = ui
+        .interact(hit, id, egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    resp.widget_info(|| {
+        let name = format!("Ticket {}", e.title.trim());
+        egui::WidgetInfo::labeled(egui::Role::Link, true, name)
+    });
+    let (fill, edge) = if resp.hovered() {
+        (CARD_HOVER, ACCENT)
+    } else {
+        (CARD, BORDER)
+    };
+    let edge = Stroke::new(1.0, edge);
+    p.rect(
+        r,
+        CornerRadius::same(7),
+        fill,
+        edge,
+        egui::StrokeKind::Inside,
+    );
+    let bar = Vec2::new(3.0, r.height() - 14.0);
+    p.rect_filled(
+        egui::Rect::from_min_size(r.min + Vec2::new(5.0, 7.0), bar),
+        CornerRadius::same(2),
+        board_color(&e.board),
+    );
+    let at = r.min + Vec2::new(14.0, 7.0);
+    p.galley(at, title.clone(), TEXT);
+    p.galley(
+        at + Vec2::new(0.0, title.size().y + 2.0),
+        detail.clone(),
+        MUTED,
+    );
+    let resp = resp.on_hover_ui(|ui| {
+        ui.set_max_width(360.0);
+        ui.label(RichText::new(&e.title).strong().color(TEXT));
+        ui.label(
+            RichText::new(format!("{} · now in {}", e.board, e.list))
+                .small()
+                .color(MUTED),
+        );
+        ui.add_space(4.0);
+        for ev in &e.events {
+            let who = if ev.by_me { "" } else { " (someone else)" };
+            ui.label(RichText::new(format!("{}  {}{who}", ev.at.format("%H:%M"), ev.what)).small());
+        }
+        ui.label(
+            RichText::new("Click to open the ticket")
+                .small()
+                .color(MUTED),
+        );
+    });
+    if resp.clicked() {
+        let _ = open::that_detached(&e.url);
+    }
 }
 
 fn ticket_section(ui: &mut Ui, title: &str, color: Color32, items: &mut [Item], empty: &str) {

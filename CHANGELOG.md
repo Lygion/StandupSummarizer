@@ -10,7 +10,10 @@ version without one, and the app shows it before and after updating.
 - **You sign in to Kanban Tools itself**, and every tab uses that sign-in. Sign out, in the top bar, signs out the whole app.
 
 ### New
-- **Timesheet Tracker tab.** Pick dates (and, if you like, times of day) and boards, then **Show timesheet** to see your tickets that were updated in that range on a daily calendar: one column per day, hours down the side. Each block is a stretch of updates to a ticket (updates less than 30 minutes apart). Hover a block to see every update and who made it; click it to open the ticket.
+- **Timesheet Tracker tab.** Pick dates (and, if you like, times of day) and boards, then **Show timesheet** to see your tickets that were updated in that range on a daily calendar: one column per day, hours down the side. Each card is a ticket with its times and what changed (updates less than 30 minutes apart share a card). Hover a card to see every update and whether someone else made it; click it to open the ticket.
+
+### Faster
+- Tickets load faster in both tabs: the app no longer asks the Kanban twice for each ticket's history.
 
 ## 1.9.3 - 2026-12-28
 

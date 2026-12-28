@@ -34,6 +34,27 @@ pub struct Entry {
     pub events: Vec<Event>,
 }
 
+impl Entry {
+    /// "09:05" or "09:05–09:40".
+    pub fn time(&self) -> String {
+        let f = |t: DateTime<Local>| t.format("%H:%M").to_string();
+        let (a, b) = (f(self.start), f(self.end));
+        if a == b { a } else { format!("{a}–{b}") }
+    }
+
+    /// What happened, without repeats, moves first: "Moved to In Review, Edited".
+    pub fn what(&self) -> String {
+        let mut v: Vec<&str> = Vec::new();
+        for e in &self.events {
+            if !v.contains(&e.what.as_str()) {
+                v.push(&e.what);
+            }
+        }
+        v.sort_by_key(|w| !w.starts_with("Moved"));
+        v.join(", ")
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Timesheet {
     /// Every day in the range, oldest first (days with no updates too).
@@ -70,6 +91,15 @@ pub fn describe(a: &Action) -> Option<String> {
         "cardCommentCreate" => return None,
         "cardMove" | "moveCard" => format!("Moved to {}", s("listToName")),
         "cardComment" | "commentCard" => format!("Comment: {}", short(s("text"))),
+        // Dragging a ticket up or down its column only changes its position.
+        "cardUpdate" | "updateCard"
+            if a.data.get("cardPosition").is_some()
+                && a.data.get("cardPrevName").is_none()
+                && a.data.get("cardPrevDescription").is_none()
+                && a.data.get("cardDescription").is_none() =>
+        {
+            return None;
+        }
         "cardUpdate" | "updateCard" => {
             if a.data.get("cardPrevName").is_some() {
                 "Renamed".into()
@@ -311,6 +341,8 @@ mod tests {
                 .any(|ev| ev.what == "Comment: fixed it" && !ev.by_me)
         );
         assert!(first.start <= first.end);
+        assert_eq!(first.what(), "Moved to In Progress, Comment: fixed it");
+        assert!(first.time().contains('–'));
         // A later update after a long gap is a separate block.
         let late = vec![
             act(
@@ -350,5 +382,7 @@ mod tests {
             "Due date update"
         );
         assert!(describe(&act("cardCreate", t, "m", serde_json::json!({}))).is_none());
+        let reorder = serde_json::json!({"cardPosition": 5, "cardPrevPosition": 4});
+        assert!(describe(&act("cardUpdate", t, "m", reorder)).is_none());
     }
 }
