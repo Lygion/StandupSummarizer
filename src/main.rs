@@ -6,7 +6,6 @@ use eframe::egui::{
     self, Align, Color32, CornerRadius, FontId, Frame, Layout, Margin, RichText, Stroke, TextEdit,
     TextStyle, Ui, Vec2,
 };
-use egui_extras::DatePickerButton;
 use standup_summary::config::Config;
 use standup_summary::kanban::Kanban;
 use standup_summary::report::{self, Report};
@@ -1919,27 +1918,120 @@ fn toggle(ui: &mut Ui, on: &mut bool) -> egui::Response {
     resp
 }
 
-/// Date picker (egui_extras works with jiff dates; the rest of the app uses chrono).
+/// Shows a date; click it for a calendar. Picking a day sets the date and closes the calendar.
 fn date_button(ui: &mut Ui, id: &str, date: &mut NaiveDate) -> bool {
-    let Ok(mut d) =
-        jiff::civil::Date::new(date.year() as i16, date.month() as i8, date.day() as i8)
-    else {
-        return false;
-    };
-    let changed = ui
-        .add(
-            DatePickerButton::new(&mut d)
-                .id_salt(id)
-                .calendar_week(false),
-        )
-        .changed();
-    if changed {
-        if let Some(n) = NaiveDate::from_ymd_opt(d.year() as i32, d.month() as u32, d.day() as u32)
-        {
-            *date = n;
-        }
+    let id = ui.make_persistent_id(id);
+    let button = ui.button(format!("{} 📆", date.format("%Y-%m-%d")));
+    if button.clicked() {
+        // Always open on the chosen date's month.
+        ui.data_mut(|d| d.insert_temp(id, *date));
+    }
+    let mut picked = None;
+    egui::Popup::from_toggle_button_response(&button)
+        .id(id.with("calendar"))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            let mut month = ui.data(|d| d.get_temp(id)).unwrap_or(*date);
+            picked = month_calendar(ui, &mut month, *date);
+            ui.data_mut(|d| d.insert_temp(id, month));
+            if picked.is_some() {
+                ui.close();
+            }
+        });
+    let changed = picked.is_some_and(|d| d != *date);
+    if let Some(d) = picked {
+        *date = d;
     }
     changed
+}
+
+/// One month of days with arrows to change month or year. Returns the day that was clicked.
+fn month_calendar(ui: &mut Ui, month: &mut NaiveDate, selected: NaiveDate) -> Option<NaiveDate> {
+    const DAY: Vec2 = Vec2::new(36.0, 28.0);
+    const GAP: f32 = 3.0;
+    let width = DAY.x * 7.0 + GAP * 6.0;
+    let today = Local::now().date_naive();
+    ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+    ui.spacing_mut().button_padding = Vec2::ZERO;
+
+    let mut step = 0;
+    ui.horizontal(|ui| {
+        let arrow = |ui: &mut Ui, text: &str, tip: &str| {
+            ui.add_sized(DAY, egui::Button::new(text))
+                .on_hover_text(tip)
+                .clicked()
+        };
+        if arrow(ui, "<<", "Previous year") {
+            step = -12;
+        }
+        if arrow(ui, "<", "Previous month") {
+            step = -1;
+        }
+        let name = RichText::new(month.format("%B %Y").to_string()).strong();
+        ui.add_sized(
+            Vec2::new(width - 4.0 * (DAY.x + GAP), DAY.y),
+            egui::Label::new(name.color(TEXT)).selectable(false),
+        );
+        if arrow(ui, ">", "Next month") {
+            step = 1;
+        }
+        if arrow(ui, ">>", "Next year") {
+            step = 12;
+        }
+    });
+    ui.horizontal(|ui| {
+        for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+            let text = RichText::new(name).small().color(MUTED);
+            ui.add_sized(
+                Vec2::new(DAY.x, 18.0),
+                egui::Label::new(text).selectable(false),
+            );
+        }
+    });
+
+    let mut picked = None;
+    // Always six weeks, so the calendar keeps its size from month to month.
+    let first = month
+        .with_day(1)
+        .unwrap_or(*month)
+        .week(Weekday::Mon)
+        .first_day();
+    for week in 0..6 {
+        ui.horizontal(|ui| {
+            for day in 0..7 {
+                let d = first + Duration::days(week * 7 + day);
+                let color = if d == selected {
+                    Color32::WHITE
+                } else if d.month() != month.month() {
+                    MUTED.gamma_multiply(0.6)
+                } else if day >= 5 {
+                    MUTED
+                } else {
+                    TEXT
+                };
+                let mut button = egui::Button::new(RichText::new(d.day().to_string()).color(color))
+                    .corner_radius(CornerRadius::same(6));
+                if d == selected {
+                    button = button.fill(ACCENT);
+                }
+                if d == today {
+                    button = button.stroke(Stroke::new(1.5, ACCENT));
+                }
+                if ui.add_sized(DAY, button).clicked() {
+                    picked = Some(d);
+                }
+            }
+        });
+    }
+
+    let months = chrono::Months::new(i32::abs(step) as u32);
+    let moved = if step < 0 {
+        month.checked_sub_months(months)
+    } else {
+        month.checked_add_months(months)
+    };
+    *month = moved.unwrap_or(*month);
+    picked
 }
 
 fn time_input(ui: &mut Ui, id: &str, t: &mut (u32, u32)) {

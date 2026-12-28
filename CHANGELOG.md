@@ -3,6 +3,11 @@
 Every release has a section here. The release workflow refuses to publish a
 version without one, and the app shows it before and after updating.
 
+## 1.10.5 - 2026-12-28
+
+### Changed
+- **Dates are picked with one click.** Clicking a day in the calendar sets the date and closes it, with no Save button. This works on both tabs.
+
 ## 1.10.4 - 2026-12-28
 
 ### Added
